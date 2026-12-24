@@ -1,0 +1,113 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v1.0.0)"
+        required: true
+        default: "v1.0.0"
+
+permissions:
+  contents: write
+
+jobs:
+  release-spk:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Determine release version
+        id: meta
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            TAG="${{ inputs.tag }}"
+          else
+            TAG="${GITHUB_REF_NAME}"
+          fi
+          VER="${TAG#v}"
+          case "${VER}" in
+            *-*) SPK_VER="${VER}" ;;
+            *)   SPK_VER="${VER}-0001" ;;
+          esac
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "spk_version=${SPK_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Run unit tests
+        run: go test -v -race ./...
+
+      - name: Build DSM 7 SPK packages
+        run: VERSION="${{ steps.meta.outputs.spk_version }}" ./scripts/build-spk.sh
+
+      - name: Verify DSM 7 SPK packages
+        run: VERSION="${{ steps.meta.outputs.spk_version }}" ./scripts/verify-spk.sh
+
+      - name: Generate checksums and release notes
+        run: |
+          SPK_VER="${{ steps.meta.outputs.spk_version }}"
+          TAG="${{ steps.meta.outputs.tag }}"
+          (cd dist && sha256sum "SynoSQLBackup_x86_64_${SPK_VER}.spk" "SynoSQLBackup_aarch64_${SPK_VER}.spk" > SHA256SUMS.txt)
+          X86_SHA=$(grep "x86_64" dist/SHA256SUMS.txt | awk '{print $1}')
+          ARM_SHA=$(grep "aarch64" dist/SHA256SUMS.txt | awk '{print $1}')
+          X86_SIZE=$(du -h "dist/SynoSQLBackup_x86_64_${SPK_VER}.spk" | awk '{print $1}')
+          ARM_SIZE=$(du -h "dist/SynoSQLBackup_aarch64_${SPK_VER}.spk" | awk '{print $1}')
+          cat > dist/RELEASE_NOTES.md <<EOF
+          # Active SQL Backup ${TAG} (\`${SPK_VER}\`) — Synology DSM 7 (.spk)
+
+          تطبيق **Active SQL Backup** الأصلي لأجهزة **Synology NAS (DSM 7.0+)** للنسخ الاحتياطي والاسترجاع لقواعد بيانات **Microsoft SQL Server (2016–2025)** داخل أجهزة **Windows Server VM** على **VMware ESXi** أو الشبكة الداخلية — بدون Agent داخل الويندوز.
+
+          ---
+
+          ## تحميل الحزم | Download Assets
+
+          | الملف / File | المعمارية / Architecture | الأجهزة المتوافقة / Compatible Synology Models | الحجم / Size | SHA-256 |
+          | --- | --- | --- | --- | --- |
+          | \`SynoSQLBackup_x86_64_${SPK_VER}.spk\` | \`x86_64\` | Intel / AMD (\`Plus\`, \`xs\`, \`RS\`, \`VirtualDSM\`) | ${X86_SIZE} | \`${X86_SHA}\` |
+          | \`SynoSQLBackup_aarch64_${SPK_VER}.spk\` | \`aarch64\` | ARM64 (\`Value\` / \`j\` / \`rtd1296\` / \`rtd1619b\` / \`armada37xx\` / \`armada38x\`) | ${ARM_SIZE} | \`${ARM_SHA}\` |
+          | \`SHA256SUMS.txt\` | Checksums | للتحقق من سلامة الملفات / Verify integrity | — | — |
+
+          ---
+
+          ## خطوات التثبيت على Synology DSM 7 | Manual Install
+
+          1. نزّل ملف \`.spk\` المطابق لمعالج جهاز Synology من الأعلى.
+          2. افتح **Package Center** ← **Settings** ← **General** ← اختر **Any publisher**.
+          3. اضغط **Manual Install** وارفع ملف \`.spk\`.
+          4. حدد منفذ لوحة الإدارة (الافتراضي: \`9850\`) واسم المجلد المشترك (الافتراضي: \`SQLBackups\`).
+          5. افتح أيقونة **Active SQL Backup** من القائمة الرئيسية لـ DSM.
+
+          *(الحزمة مبنية كملف Go ثابت \`CGO_ENABLED=0\` مع واجهة مدمجة ولا تتطلب صلاحيات \`root\`).*
+
+          ---
+
+          ## أبرز المزايا | Highlights
+
+          - **وضعا اتصال بدون Agent:** Direct Network (TDS + SMB2/3 أو UNC Share) و ESXi / vCenter API عبر VMware Tools Guest Operations.
+          - **دعم SQL Server 2016–2025:** بما يشمل ضغط **ZSTD** الأصلي في SQL 2025 و Express Gzip fallback على Synology.
+          - **Full + Differential + Transaction Log (PITR \`STOPAT\`)** مع تتبع LSN، \`CHECKSUM\`، \`RESTORE VERIFYONLY\`، \`COPY_ONLY\`، تشفير **AES-256-GCM**، احتفاظ **GFS / Chains**، وإشعارات **SMTP / Telegram / Webhook**.
+          - **بوابة استرجاع متكاملة:** استبدال القاعدة الأصلية، قاعدة جديدة مع \`WITH MOVE\` تلقائي، أو استرجاع على سيرفر آخر مع منع الاسترجاع لإصدار أقدم.
+          - **واجهة عربية (RTL) وإنجليزية (LTR)** مع دعم الوضع الليلي والنهاري.
+          EOF
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="${{ steps.meta.outputs.tag }}"
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" dist/*.spk dist/SHA256SUMS.txt --clobber
+            gh release edit "${TAG}" --draft=false --title "Active SQL Backup ${TAG} — Synology DSM 7 (.spk)" --notes-file dist/RELEASE_NOTES.md
+          else
+            gh release create "${TAG}" dist/*.spk dist/SHA256SUMS.txt \
+              --title "Active SQL Backup ${TAG} — Synology DSM 7 (.spk)" \
+              --notes-file dist/RELEASE_NOTES.md
+          fi
