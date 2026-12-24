@@ -1,0 +1,102 @@
+#!/bin/sh
+# DSM 7 service lifecycle script for Active SQL Backup.
+
+PKG="synosqlbackup"
+PKG_DIR="${SYNOPKG_PKGDEST:-/var/packages/${PKG}/target}"
+PKG_VAR="${SYNOPKG_PKGVAR:-/var/packages/${PKG}/var}"
+PKG_ETC="${SYNOPKG_PKGETC:-/var/packages/${PKG}/etc}"
+
+BIN="${PKG_DIR}/bin/synosqlbackup"
+DEFAULTS="${PKG_DIR}/etc/defaults.conf"
+CONFIG="${PKG_ETC}/config"
+PID_FILE="${PKG_VAR}/synosqlbackup.pid"
+LOG_FILE="${PKG_VAR}/synosqlbackup.log"
+
+[ -r "${DEFAULTS}" ] && . "${DEFAULTS}"
+[ -r "${CONFIG}" ] && . "${CONFIG}"
+
+PORT="${SYNOSQL_PORT:-9850}"
+SHARE="${SYNOSQL_BACKUP_SHARE:-SQLBackups}"
+
+writable_dir() {
+    d="$1"
+    [ -d "$d" ] || return 1
+    p="$d/.synosql-probe.$$"
+    ( : > "$p" ) 2>/dev/null || return 1
+    rm -f "$p" 2>/dev/null
+    return 0
+}
+
+resolve_backup_dir() {
+    if [ -n "${SHARE}" ] && [ -e "/var/packages/${PKG}/shares/${SHARE}" ]; then
+        SP="$(readlink -f "/var/packages/${PKG}/shares/${SHARE}" 2>/dev/null || echo "/var/packages/${PKG}/shares/${SHARE}")"
+        if writable_dir "${SP}"; then
+            echo "${SP}"
+            return 0
+        fi
+    fi
+    FALLBACK="${PKG_VAR}/backups"
+    mkdir -p "${FALLBACK}" 2>/dev/null || true
+    echo "${FALLBACK}"
+}
+
+is_running() {
+    [ -f "${PID_FILE}" ] || return 1
+    PID=$(cat "${PID_FILE}" 2>/dev/null)
+    [ -n "${PID}" ] || return 1
+    kill -0 "${PID}" 2>/dev/null
+}
+
+start_daemon() {
+    mkdir -p "${PKG_VAR}/data" "${PKG_VAR}/backups" 2>/dev/null || true
+    if is_running; then
+        return 0
+    fi
+    if [ ! -x "${BIN}" ]; then
+        echo "binary missing at ${BIN}" >&2
+        return 1
+    fi
+
+    BACKUP_DIR="$(resolve_backup_dir)"
+    export HOME="${PKG_VAR}"
+    nohup "${BIN}" \
+        --listen ":${PORT}" \
+        --data-dir "${PKG_VAR}/data" \
+        --backup-dir "${BACKUP_DIR}" \
+        >>"${LOG_FILE}" 2>&1 &
+    echo $! > "${PID_FILE}"
+    sleep 1
+    if is_running; then
+        return 0
+    fi
+    echo "synosqlbackup failed to start; see ${LOG_FILE}" >&2
+    return 1
+}
+
+stop_daemon() {
+    if ! is_running; then
+        rm -f "${PID_FILE}"
+        return 0
+    fi
+    PID=$(cat "${PID_FILE}")
+    kill "${PID}" 2>/dev/null || true
+    for _ in $(seq 1 20); do
+        if ! kill -0 "${PID}" 2>/dev/null; then
+            rm -f "${PID_FILE}"
+            return 0
+        fi
+        sleep 1
+    done
+    kill -9 "${PID}" 2>/dev/null || true
+    rm -f "${PID_FILE}"
+    return 0
+}
+
+case "$1" in
+    start)   start_daemon; exit $? ;;
+    stop)    stop_daemon; exit $? ;;
+    status)  is_running && exit 0 || exit 1 ;;
+    killall) stop_daemon; exit 0 ;;
+    log)     echo "${LOG_FILE}"; exit 0 ;;
+    *)       echo "usage: $0 {start|stop|status|killall|log}" >&2; exit 1 ;;
+esac

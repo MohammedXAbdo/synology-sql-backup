@@ -1,0 +1,15 @@
+{
+  "data-share": {
+    "shares": [
+      {
+        "name": "{{wizard_backup_share}}",
+        "permission": {
+          "rw": ["sc-synosqlbackup"]
+        }
+      }
+    ]
+  },
+  "port-config": {
+    "protocol-file": "ui/synosqlbackup.sc"
+  }
+}

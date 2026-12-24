@@ -1,0 +1,14 @@
+#!/bin/sh
+set -e
+PKG="synosqlbackup"
+PKG_DIR="${SYNOPKG_PKGDEST:-/var/packages/${PKG}/target}"
+PKG_ETC="${SYNOPKG_PKGETC:-/var/packages/${PKG}/etc}"
+PORT="9850"
+if [ -r "${PKG_ETC}/config" ]; then
+    . "${PKG_ETC}/config"
+    PORT="${SYNOSQL_PORT:-9850}"
+fi
+if [ -f "${PKG_DIR}/ui/config" ]; then
+    sed -i "s/@PORT@/${PORT}/g" "${PKG_DIR}/ui/config" 2>/dev/null || true
+fi
+exit 0

@@ -1,0 +1,16 @@
+{
+  ".url": {
+    "com.synosqlbackup.app": {
+      "title": "Active SQL Backup",
+      "desc": "Microsoft SQL Server 2016-2025 Backup & PITR Console",
+      "icon": "images/synosqlbackup-{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "@PORT@",
+      "url": "/",
+      "allUsers": true,
+      "grantPrivilege": "all",
+      "advanceGrantPrivilege": true
+    }
+  }
+}

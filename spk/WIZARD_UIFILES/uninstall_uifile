@@ -1,0 +1,10 @@
+[
+  {
+    "step_title": "Uninstall Active SQL Backup",
+    "items": [
+      {
+        "desc": "Your SQL backup archive files stored in your shared folder will be preserved and NOT deleted when uninstalling this package."
+      }
+    ]
+  }
+]

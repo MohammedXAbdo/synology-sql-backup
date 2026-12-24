@@ -1,0 +1,22 @@
+# Build & packaged outputs (published via GitHub Releases)
+build/
+dist/
+*.spk
+
+# Runtime data, secrets & local preview databases
+preview-data/
+data/
+.master.key
+*.db
+*.db-wal
+*.db-shm
+*.pid
+*.log
+
+# Backup artifacts
+*.bak
+*.dif
+*.trn
+*.gz
+*.enc
+.env
