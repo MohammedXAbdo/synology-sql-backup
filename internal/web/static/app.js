@@ -175,18 +175,19 @@ async function refreshCurrentView() {
 
 function statusBadge(st) {
   const s = String(st || "").toLowerCase();
-  if (s === "online" || s === "completed") return `<span class="badge badge-ok">✓ ${esc(st)}</span>`;
-  if (s === "warning") return `<span class="badge badge-warn">⚠ ${esc(st)}</span>`;
-  if (s === "error" || s === "failed") return `<span class="badge badge-err">✕ ${esc(st)}</span>`;
-  if (s === "running") return `<span class="badge badge-brand">● ${esc(st)}</span>`;
-  return `<span class="badge badge-neutral">${esc(st || "—")}</span>`;
+  let cls = "st-idle";
+  if (s === "online" || s === "completed") cls = "st-ok";
+  else if (s === "warning") cls = "st-warn";
+  else if (s === "error" || s === "failed") cls = "st-err";
+  else if (s === "running") cls = "st-run";
+  return `<span class="status ${cls}">${esc(st || "—")}</span>`;
 }
 
 function verifyBadge(status, pct) {
   const s = String(status || "").toLowerCase();
-  if (s === "passed") return `<span class="badge badge-verify">✓ VERIFIED</span>`;
-  if (s === "running") return `<span class="badge badge-verify">● ${pct || 0}%</span>`;
-  if (s === "failed") return `<span class="badge badge-err">✕ FAIL</span>`;
+  if (s === "passed") return `<span class="badge badge-verify">VERIFIED</span>`;
+  if (s === "running") return `<span class="badge badge-verify">${pct || 0}%</span>`;
+  if (s === "failed") return `<span class="badge badge-err">FAILED</span>`;
   if (s === "skipped") return `<span class="badge badge-neutral">SKIP</span>`;
   if (s === "pending") return `<span class="badge badge-neutral">…</span>`;
   return `<span class="badge badge-neutral">—</span>`;
@@ -299,56 +300,41 @@ async function loadServers() {
     grid.innerHTML = `<div class="empty-state"><p>${t("no_data")}</p></div>`;
     return;
   }
-  grid.innerHTML = state.servers.map((s) => `
-    <article class="appliance-card">
-      <div class="card-title-row">
-        <div class="card-title-wrap">
-          <div class="metric-icon tone-brand" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg>
-          </div>
-          <div>
-            <h3>${esc(s.name)}</h3>
-            <div class="sub-line path-mono">${esc(s.vm_name || s.host || s.esxi_host || "—")}</div>
-          </div>
-        </div>
+  const modeText = (m) => (m === "esxi_guest" ? "ESXi / VMware Tools" : m === "demo_lab" ? "Demo Lab VM" : "Direct (SQL + SMB)");
+  grid.innerHTML = `<table class="data-table">
+    <thead><tr>
+      <th>${t("col_name")}</th>
+      <th>${t("col_status")}</th>
+      <th>${t("col_sql_ver")}</th>
+      <th>${t("col_mode")}</th>
+      <th>${t("col_actions")}</th>
+    </tr></thead>
+    <tbody>${state.servers.map((s) => `
+    <tr>
+      <td>
+        <div class="cell-title">${esc(s.name)}</div>
+        <div class="cell-sub path-mono">${esc(s.vm_name || s.host || s.esxi_host || "—")}</div>
+      </td>
+      <td>
         ${statusBadge(s.status)}
-      </div>
-
-      <div class="sql-banner">
-        <div>
-          <strong>${esc(s.sql_version_name || "SQL Server")}</strong>
-          <small>${esc(s.sql_edition || "—")} ${s.sql_build ? `(${esc(s.sql_build)})` : ""}</small>
-        </div>
-        <span class="badge badge-brand tabular">${s.database_count} DB</span>
-      </div>
-
-      <div class="meta-kv-grid">
-        <div class="meta-kv">
-          <span>${t("col_mode")}</span>
-          <strong>${s.connection_mode === "esxi_guest" ? "ESXi / VMware Tools" : s.connection_mode === "demo_lab" ? "Demo Lab VM" : "Direct SQL + SMB"}</strong>
-        </div>
-        <div class="meta-kv">
-          <span>Transfer / Port</span>
-          <strong class="path-mono">${esc(s.transfer_method)} · ${s.sql_port || 1433}</strong>
-        </div>
-      </div>
-
-      <div class="meta-kv">
-        <span>Default Backup Path</span>
-        <strong class="path-mono" title="${esc(s.default_backup_path || "")}">${esc(s.default_backup_path || s.staging_path || "—")}</strong>
-      </div>
-
-      ${s.last_error ? `<div class="alert-box err">${esc(s.last_error)}</div>` : ""}
-
-      <div class="card-footer">
-        <div class="chip-row">${modeLabel(s.connection_mode)}</div>
-        <div class="btn-group">
+        ${s.last_error ? `<div class="cell-err" title="${esc(s.last_error)}">${esc(s.last_error)}</div>` : ""}
+      </td>
+      <td>
+        <div class="cell-title">${esc(s.sql_version_name || "SQL Server")}</div>
+        <div class="cell-sub">${esc(s.sql_edition || "—")} ${s.sql_build ? `· ${esc(s.sql_build)}` : ""} · <span class="tabular">${s.database_count} DB</span></div>
+      </td>
+      <td>
+        <div class="cell-title">${modeText(s.connection_mode)}</div>
+        <div class="cell-sub path-mono">${esc(s.transfer_method)} · ${s.sql_port || 1433}</div>
+      </td>
+      <td>
+        <div class="row-actions">
           <button type="button" class="btn btn-secondary btn-sm" data-act="sync" data-id="${s.id}">${t("sync")}</button>
-          <button type="button" class="btn btn-subtle btn-sm" data-act="edit-srv" data-id="${s.id}">${t("edit")}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="edit-srv" data-id="${s.id}">${t("edit")}</button>
           <button type="button" class="btn btn-danger btn-sm" data-act="del-srv" data-id="${s.id}">${t("del")}</button>
         </div>
-      </div>
-    </article>`).join("");
+      </td>
+    </tr>`).join("")}</tbody></table>`;
 }
 
 function openServerDialog(existing = null) {
@@ -446,14 +432,14 @@ async function loadTasks() {
     grid.innerHTML = `<div class="empty-state"><p>${t("no_data")}</p></div>`;
     return;
   }
-  grid.innerHTML = state.tasks.map((tk) => {
+  const rows = state.tasks.map((tk) => {
     const dbChips = tk.database_selection === "all_user"
       ? `<span class="badge badge-brand">ALL USER DBs</span>`
       : (tk.selected_databases || []).map((db) => `<span class="badge">${esc(db)}</span>`).join("");
     const opts = [
-      tk.verify_only ? `<span class="badge badge-verify">✓ VERIFYONLY</span>` : "",
-      tk.checksum ? `<span class="badge badge-ok">✓ CHECKSUM</span>` : "",
-      tk.compression_mode !== "none" ? `<span class="badge badge-brand">${esc(tk.compression_mode.toUpperCase())}</span>` : "",
+      tk.verify_only ? `<span class="badge badge-verify">VERIFYONLY</span>` : "",
+      tk.checksum ? `<span class="badge badge-neutral">CHECKSUM</span>` : "",
+      tk.compression_mode !== "none" ? `<span class="badge badge-neutral">${esc(tk.compression_mode.toUpperCase())}</span>` : "",
       tk.encryption_enabled ? `<span class="badge badge-warn">AES-256</span>` : "",
       tk.copy_only ? `<span class="badge badge-neutral">COPY_ONLY</span>` : "",
     ].filter(Boolean).join("");
@@ -464,57 +450,45 @@ async function loadTasks() {
     const fullVal = tk.full_schedule?.mode === "manual" ? "Manual" : `${tk.full_schedule?.mode || "daily"} ${tk.full_schedule?.time || ""}`;
     const diffVal = tk.diff_enabled ? `Every ${Math.round((tk.diff_schedule?.interval_minutes || 360) / 60)}h` : "Off";
     const logVal = tk.log_enabled ? `Every ${tk.log_schedule?.interval_minutes || 30}m` : "Off";
+    const slot = (name, val, last, on) => `<div class="sched-line ${on ? "" : "off"}"><b>${name}</b><span>${esc(val)}</span><small class="tabular">${last ? fmtLocalTime(last) : "—"}</small></div>`;
 
     return `
-    <article class="policy-card">
-      <div class="card-title-row">
-        <div class="card-title-wrap">
-          <div class="metric-icon tone-ok" aria-hidden="true">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
-          </div>
-          <div>
-            <h3>${esc(tk.name)}</h3>
-            <div class="sub-line">${esc(tk.server_name)}</div>
-          </div>
-        </div>
-        <span class="badge ${tk.enabled ? "badge-ok" : "badge-neutral"}">${tk.enabled ? t("policy_active") : t("policy_paused")}</span>
-      </div>
-
-      <div class="chip-row">${dbChips}</div>
-
-      <div class="sched-matrix">
-        <div class="sched-slot">
-          <div class="slot-type">Full</div>
-          <div class="slot-val">${esc(fullVal)}</div>
-          <div class="slot-last tabular">${tk.last_full_run_at ? fmtLocalTime(tk.last_full_run_at) : "—"}</div>
-        </div>
-        <div class="sched-slot ${tk.diff_enabled ? "" : "off"}">
-          <div class="slot-type">Diff</div>
-          <div class="slot-val">${esc(diffVal)}</div>
-          <div class="slot-last tabular">${tk.last_diff_run_at ? fmtLocalTime(tk.last_diff_run_at) : "—"}</div>
-        </div>
-        <div class="sched-slot ${tk.log_enabled ? "" : "off"}">
-          <div class="slot-type">Log (PITR)</div>
-          <div class="slot-val">${esc(logVal)}</div>
-          <div class="slot-last tabular">${tk.last_log_run_at ? fmtLocalTime(tk.last_log_run_at) : "—"}</div>
-        </div>
-      </div>
-
-      <div class="chip-row">${opts}<span class="badge badge-neutral">${esc(ret)}</span></div>
-
-      <div class="card-footer">
-        <div class="btn-group">
+    <tr>
+      <td>
+        <div class="cell-title">${esc(tk.name)}</div>
+        <div class="cell-sub">${esc(tk.server_name)}</div>
+      </td>
+      <td><span class="status ${tk.enabled ? "st-ok" : "st-idle"}">${tk.enabled ? t("policy_active") : t("policy_paused")}</span></td>
+      <td>
+        <div class="chip-row">${dbChips}</div>
+        <div class="chip-row">${opts}<span class="badge badge-neutral">${esc(ret)}</span></div>
+      </td>
+      <td class="sched-cell">
+        ${slot("Full", fullVal, tk.last_full_run_at, true)}
+        ${slot("Diff", diffVal, tk.last_diff_run_at, tk.diff_enabled)}
+        ${slot("Log", logVal, tk.last_log_run_at, tk.log_enabled)}
+      </td>
+      <td>
+        <div class="row-actions">
           <button type="button" class="btn btn-primary btn-sm" data-act="run" data-btype="FULL" data-id="${tk.id}">${t("run_full")}</button>
           <button type="button" class="btn btn-secondary btn-sm" data-act="run" data-btype="DIFF" data-id="${tk.id}">${t("run_diff")}</button>
           <button type="button" class="btn btn-secondary btn-sm" data-act="run" data-btype="LOG" data-id="${tk.id}">${t("run_log")}</button>
         </div>
-        <div class="btn-group">
-          <button type="button" class="btn btn-subtle btn-sm" data-act="edit-task" data-id="${tk.id}">${t("edit")}</button>
+        <div class="row-actions">
+          <button type="button" class="btn btn-secondary btn-sm" data-act="edit-task" data-id="${tk.id}">${t("edit")}</button>
           <button type="button" class="btn btn-danger btn-sm" data-act="del-task" data-id="${tk.id}">${t("del")}</button>
         </div>
-      </div>
-    </article>`;
+      </td>
+    </tr>`;
   }).join("");
+  grid.innerHTML = `<table class="data-table">
+    <thead><tr>
+      <th>${t("col_task_name")}</th>
+      <th>${t("col_status")}</th>
+      <th>${t("col_db_opts")}</th>
+      <th>${t("col_schedule")}</th>
+      <th>${t("col_actions")}</th>
+    </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
 async function openTaskDialog(existing = null) {
@@ -744,19 +718,22 @@ function renderFilteredJobs() {
 function renderJobsRows(selector, jobs, showSummary) {
   const tbody = $(selector);
   if (!jobs.length) {
-    tbody.innerHTML = `<tr><td colspan="${showSummary ? 9 : 8}" class="muted">${t("no_data")}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="7" class="muted empty-cell">${t("no_data")}</td></tr>`;
     return;
   }
   tbody.innerHTML = jobs.map((j) => {
     const pCls = j.status === "failed" ? "progress-err" : j.status === "completed" ? "progress-ok" : j.status === "warning" ? "progress-warn" : "progress-brand";
     const summaryText = j.speed_bps > 0 && j.status === "running"
       ? `${fmtBytes(j.bytes_transferred)} · ${fmtSpeed(j.speed_bps)}`
-      : (j.summary || j.error_message || j.current_step || "—");
+      : (j.summary || j.error_message || j.current_step || "");
     return `
     <tr>
       <td><span class="badge badge-neutral">${esc(j.job_type)}</span> <small class="muted" dir="ltr">${esc(j.backup_type || "")}</small></td>
-      <td class="col-srv"><strong>${esc(j.server_name)}</strong></td>
-      <td class="path-mono">${esc(j.database_name)}</td>
+      <td class="col-srv">
+        <div class="cell-title">${esc(j.server_name)}</div>
+        <div class="cell-sub path-mono">${esc(j.database_name)}</div>
+        ${showSummary && summaryText ? `<div class="cell-sub truncate" title="${esc(summaryText)}">${esc(summaryText)}</div>` : ""}
+      </td>
       <td>${statusBadge(j.status)}</td>
       <td>
         <div class="inline-prog">
@@ -765,10 +742,9 @@ function renderJobsRows(selector, jobs, showSummary) {
         </div>
       </td>
       <td>${verifyBadge(j.verify_status, j.verify_pct)}</td>
-      ${showSummary ? `<td class="truncate" style="max-width:160px" title="${esc(summaryText)}">${esc(summaryText)}</td>` : ""}
-      <td class="path-mono tabular">${esc(fmtDate(j.started_at))}<div><small class="muted">${fmtDuration(j.started_at, j.completed_at)}</small></div></td>
+      <td class="tabular"><div dir="ltr">${esc(fmtDate(j.started_at))}</div><div class="cell-sub">${fmtDuration(j.started_at, j.completed_at)}</div></td>
       <td>
-        <div class="btn-group">
+        <div class="row-actions">
           <button type="button" class="btn btn-secondary btn-sm" data-act="view-job" data-id="${j.id}">${t("log")}</button>
           ${j.status === "running" ? `<button type="button" class="btn btn-danger btn-sm" data-act="cancel-job" data-id="${j.id}">${t("stop")}</button>` : ""}
         </div>
