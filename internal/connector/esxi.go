@@ -3,15 +3,17 @@ package connector
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"net/url"
 	"os"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/google/uuid"
 	"github.com/vmware/govmomi"
@@ -134,7 +136,122 @@ func (e *ESXiConnector) connectVM(ctx context.Context) (*govmomi.Client, *guest.
 	return c, ops, auth, nil
 }
 
-func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *guest.OperationsManager, auth *types.NamePasswordAuthentication, script string, outJSON string) ([]byte, error) {
+func (e *ESXiConnector) resolveTransferURL(ctx context.Context, fm *guest.FileManager, raw string) (*url.URL, error) {
+	u, err := fm.TransferURL(ctx, raw)
+	if err == nil && u != nil && u.Hostname() != "*" && u.Hostname() != "" {
+		return u, nil
+	}
+	return rewriteESXiTransferURL(raw, e.srv.ESXiHost)
+}
+
+// uploadToGuest transfers a stream to the guest using ESXi /guestFile HTTP PUT.
+// Setting ContentLength to the exact size passed to InitiateFileTransferToGuest and Close=true
+// avoids ESXi's 500 Internal Server Error on mismatched/zero Content-Length or Keep-Alive reuse.
+func (e *ESXiConnector) uploadToGuest(ctx context.Context, c *govmomi.Client, fm *guest.FileManager, auth *types.NamePasswordAuthentication, guestPath string, src io.Reader, size int64) error {
+	attr := types.GuestFileAttributes{}
+	uploadRaw, err := fm.InitiateFileTransferToGuest(ctx, auth, guestPath, &attr, size, true)
+	if err != nil {
+		return fmt.Errorf("initiate file upload to guest: %w", err)
+	}
+	uploadURL, err := e.resolveTransferURL(ctx, fm, uploadRaw)
+	if err != nil {
+		return fmt.Errorf("invalid guest upload URL: %w", err)
+	}
+	p := soap.DefaultUpload
+	p.ContentLength = size
+	p.Close = true
+	if err := c.Client.Upload(ctx, src, uploadURL, &p); err != nil {
+		return fmt.Errorf("upload file to guest: %w", err)
+	}
+	return nil
+}
+
+// downloadFromGuest streams a file from inside the guest over ESXi /guestFile HTTPS.
+func (e *ESXiConnector) downloadFromGuest(ctx context.Context, c *govmomi.Client, fm *guest.FileManager, auth *types.NamePasswordAuthentication, guestPath string) (io.ReadCloser, int64, error) {
+	ftInfo, err := fm.InitiateFileTransferFromGuest(ctx, auth, guestPath)
+	if err != nil {
+		return nil, 0, fmt.Errorf("initiate file download from guest: %w", err)
+	}
+	dlURL, err := e.resolveTransferURL(ctx, fm, ftInfo.Url)
+	if err != nil {
+		return nil, 0, fmt.Errorf("invalid guest download URL: %w", err)
+	}
+	p := soap.DefaultDownload
+	p.Close = true
+	rc, n, err := c.Client.Download(ctx, dlURL, &p)
+	if err != nil {
+		return nil, n, fmt.Errorf("download file from guest: %w", err)
+	}
+	return rc, n, nil
+}
+
+// encodePSBase64 encodes a PowerShell script as UTF-16LE Base64 for -EncodedCommand.
+func encodePSBase64(script string) string {
+	units := utf16.Encode([]rune(script))
+	buf := make([]byte, len(units)*2)
+	for i, u := range units {
+		binary.LittleEndian.PutUint16(buf[i*2:], u)
+	}
+	return base64.StdEncoding.EncodeToString(buf)
+}
+
+func (e *ESXiConnector) candidateSQLTargets() []string {
+	var targets []string
+	seen := map[string]bool{}
+	add := func(t string) {
+		t = strings.TrimSpace(t)
+		k := strings.ToLower(t)
+		if t != "" && !seen[k] {
+			seen[k] = true
+			targets = append(targets, t)
+		}
+	}
+
+	inst := strings.TrimLeft(strings.TrimSpace(e.srv.SQLInstance), `\`)
+	port := e.srv.SQLPort
+	if port <= 0 {
+		port = 1433
+	}
+	host := strings.TrimSpace(e.srv.Host)
+
+	// Prefer local Shared Memory / Named Pipes / loopback inside the VM first so backups succeed
+	// even if TCP/IP on the external NIC is disabled or bound differently.
+	if inst != "" {
+		add(`localhost\` + inst)
+		add(`.\` + inst)
+		if host != "" && !strings.EqualFold(host, "localhost") {
+			add(host + `\` + inst)
+		}
+	} else {
+		if port == 1433 {
+			add("localhost")
+			add("127.0.0.1,1433")
+		} else {
+			add(fmt.Sprintf("127.0.0.1,%d", port))
+			add(fmt.Sprintf("localhost,%d", port))
+		}
+		if host != "" && !strings.EqualFold(host, "localhost") && host != "127.0.0.1" {
+			if port == 1433 {
+				add(host)
+			} else {
+				add(fmt.Sprintf("%s,%d", host, port))
+			}
+		}
+	}
+	return targets
+}
+
+func (e *ESXiConnector) sqlConnConfig() psSQLConnConfig {
+	return psSQLConnConfig{
+		Targets:   e.candidateSQLTargets(),
+		AuthType:  e.srv.SQLAuthType,
+		User:      e.srv.SQLUser,
+		Password:  e.secrets.SQLPassword,
+		TrustCert: e.srv.TrustCert,
+	}
+}
+
+func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *guest.OperationsManager, auth *types.NamePasswordAuthentication, scriptBuilder func(outJSON string) string) ([]byte, error) {
 	fm, err := ops.FileManager(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("guest FileManager: %w", err)
@@ -144,62 +261,63 @@ func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *
 		return nil, fmt.Errorf("guest ProcessManager: %w", err)
 	}
 
-	scriptPath := fmt.Sprintf(`C:\Windows\Temp\synosql_%s.ps1`, uuid.NewString()[:8])
+	outJSON, tmpErr := fm.CreateTemporaryFile(ctx, auth, "synosql-out-", ".json", "")
+	if tmpErr != nil || outJSON == "" {
+		outJSON = fmt.Sprintf(`C:\Windows\Temp\synosql_out_%s.json`, uuid.NewString()[:8])
+	}
+	scriptPath, sTmpErr := fm.CreateTemporaryFile(ctx, auth, "synosql-", ".ps1", "")
+	if sTmpErr != nil || scriptPath == "" {
+		scriptPath = fmt.Sprintf(`C:\Windows\Temp\synosql_%s.ps1`, uuid.NewString()[:8])
+	}
 	defer func() {
 		_ = fm.DeleteFile(ctx, auth, scriptPath)
 		_ = fm.DeleteFile(ctx, auth, outJSON)
 	}()
 
+	script := scriptBuilder(outJSON)
 	scriptBytes := []byte(script)
-	attr := types.GuestFileAttributes{}
-	uploadRaw, err := fm.InitiateFileTransferToGuest(ctx, auth, scriptPath, &attr, int64(len(scriptBytes)), true)
-	if err != nil {
-		return nil, fmt.Errorf("initiate script upload to guest: %w", err)
-	}
-	uploadURL, err := rewriteESXiTransferURL(uploadRaw, e.srv.ESXiHost)
-	if err != nil {
-		return nil, fmt.Errorf("invalid guest upload URL: %w", err)
-	}
-	p := soap.DefaultUpload
-	if err := c.Client.Upload(ctx, bytes.NewReader(scriptBytes), uploadURL, &p); err != nil {
-		return nil, fmt.Errorf("upload PowerShell script to guest: %w", err)
+
+	const psExe = `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+	var spec types.GuestProgramSpec
+	if upErr := e.uploadToGuest(ctx, c, fm, auth, scriptPath, bytes.NewReader(scriptBytes), int64(len(scriptBytes))); upErr == nil {
+		spec = types.GuestProgramSpec{
+			ProgramPath: psExe,
+			Arguments:   fmt.Sprintf(`-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%s"`, scriptPath),
+		}
+	} else {
+		// Resilient fallback: execute inline UTF-16LE Base64 script when /guestFile HTTP PUT is blocked by ESXi/proxy.
+		b64 := encodePSBase64(script)
+		spec = types.GuestProgramSpec{
+			ProgramPath: psExe,
+			Arguments:   "-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand " + b64,
+		}
 	}
 
-	spec := types.GuestProgramSpec{
-		ProgramPath: `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
-		Arguments:   fmt.Sprintf(`-NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%s"`, scriptPath),
-	}
 	pid, err := pm.StartProgram(ctx, auth, &spec)
 	if err != nil {
 		return nil, fmt.Errorf("start PowerShell inside VM: %w", err)
 	}
 
+	var exitCode int32
 	for {
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
-		case <-time.After(2 * time.Second):
+		case <-time.After(750 * time.Millisecond):
 		}
 		procs, err := pm.ListProcesses(ctx, auth, []int64{pid})
 		if err != nil {
 			continue
 		}
 		if len(procs) > 0 && procs[0].EndTime != nil {
+			exitCode = procs[0].ExitCode
 			break
 		}
 	}
 
-	ftInfo, err := fm.InitiateFileTransferFromGuest(ctx, auth, outJSON)
+	rc, _, err := e.downloadFromGuest(ctx, c, fm, auth, outJSON)
 	if err != nil {
-		return nil, fmt.Errorf("download guest result JSON: %w", err)
-	}
-	dlURL, err := rewriteESXiTransferURL(ftInfo.Url, e.srv.ESXiHost)
-	if err != nil {
-		return nil, fmt.Errorf("invalid guest download URL: %w", err)
-	}
-	rc, _, err := c.Client.Download(ctx, dlURL, &soap.DefaultDownload)
-	if err != nil {
-		return nil, fmt.Errorf("fetch guest JSON: %w", err)
+		return nil, fmt.Errorf("fetch guest result JSON (PowerShell exit code %d): %w", exitCode, err)
 	}
 	defer rc.Close()
 	data, err := io.ReadAll(rc)
@@ -232,13 +350,10 @@ func (e *ESXiConnector) Discover(ctx context.Context) (*DiscoveryResult, error) 
 	}
 	defer func() { _ = c.Logout(ctx) }()
 
-	sqlHost := e.srv.Host
-	if sqlHost == "" {
-		sqlHost = "localhost"
-	}
-	connStr := buildPSConnectionString(sqlHost, e.srv.SQLPort, e.srv.SQLInstance, e.srv.SQLAuthType, e.srv.SQLUser, e.secrets.SQLPassword, e.srv.TrustCert)
-	outJSON := fmt.Sprintf(`C:\Windows\Temp\synosql_disc_%s.json`, uuid.NewString()[:8])
-	raw, err := e.runGuestPS(ctx, c, ops, auth, buildDiscoveryPS(connStr, outJSON), outJSON)
+	cfg := e.sqlConnConfig()
+	raw, err := e.runGuestPS(ctx, c, ops, auth, func(outJSON string) string {
+		return buildDiscoveryPS(cfg, outJSON)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +361,7 @@ func (e *ESXiConnector) Discover(ctx context.Context) (*DiscoveryResult, error) 
 	var resp struct {
 		Error    string `json:"error"`
 		Instance struct {
+			MachineName    string `json:"machine_name"`
 			ProductVersion string `json:"product_version"`
 			Edition        string `json:"edition"`
 			EngineEdition  int    `json:"engine_edition"`
@@ -267,6 +383,7 @@ func (e *ESXiConnector) Discover(ctx context.Context) (*DiscoveryResult, error) 
 		resp.Databases[i].DefaultLogPath = resp.Instance.DefaultLog
 	}
 	return &DiscoveryResult{
+		MachineName:     strings.TrimSpace(resp.Instance.MachineName),
 		VersionInfo:     vInfo,
 		DefaultDataPath: resp.Instance.DefaultData,
 		DefaultLogPath:  resp.Instance.DefaultLog,
@@ -283,11 +400,7 @@ func (e *ESXiConnector) RunBackup(ctx context.Context, req BackupRequest) (*Back
 	}
 	defer func() { _ = c.Logout(ctx) }()
 
-	sqlHost := e.srv.Host
-	if sqlHost == "" {
-		sqlHost = "localhost"
-	}
-	connStr := buildPSConnectionString(sqlHost, e.srv.SQLPort, e.srv.SQLInstance, e.srv.SQLAuthType, e.srv.SQLUser, e.secrets.SQLPassword, e.srv.TrustCert)
+	cfg := e.sqlConnConfig()
 	staging := e.srv.StagingPath
 	if staging == "" {
 		staging = e.srv.DefaultBkpPath
@@ -339,9 +452,9 @@ func (e *ESXiConnector) RunBackup(ctx context.Context, req BackupRequest) (*Back
 		_ = fm.DeleteFile(ctx, auth, guestBkpPath)
 	}()
 
-	outJSON := fmt.Sprintf(`C:\Windows\Temp\synosql_bkp_%s.json`, uuid.NewString()[:8])
-	script := buildBackupPS(connStr, bkpSQL, fallbackSQL, verifySQL, sqlengine.BuildHeaderOnlySQL(guestBkpPath), sqlengine.BuildFileListOnlySQL(guestBkpPath), outJSON)
-	raw, err := e.runGuestPS(ctx, c, ops, auth, script, outJSON)
+	raw, err := e.runGuestPS(ctx, c, ops, auth, func(outJSON string) string {
+		return buildBackupPS(cfg, bkpSQL, fallbackSQL, verifySQL, sqlengine.BuildHeaderOnlySQL(guestBkpPath), sqlengine.BuildFileListOnlySQL(guestBkpPath), outJSON)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -373,15 +486,7 @@ func (e *ESXiConnector) RunBackup(ctx context.Context, req BackupRequest) (*Back
 	if req.Progressf != nil {
 		req.Progressf(65, "Downloading backup over ESXi HTTPS channel", 0)
 	}
-	ftInfo, err := fm.InitiateFileTransferFromGuest(ctx, auth, guestBkpPath)
-	if err != nil {
-		return nil, fmt.Errorf("initiate backup download from ESXi guest: %w", err)
-	}
-	dlURL, err := rewriteESXiTransferURL(ftInfo.Url, e.srv.ESXiHost)
-	if err != nil {
-		return nil, fmt.Errorf("invalid guest backup download URL: %w", err)
-	}
-	rc, _, err := c.Client.Download(ctx, dlURL, &soap.DefaultDownload)
+	rc, _, err := e.downloadFromGuest(ctx, c, fm, auth, guestBkpPath)
 	if err != nil {
 		return nil, fmt.Errorf("download backup from ESXi guest: %w", err)
 	}
@@ -474,20 +579,12 @@ func (e *ESXiConnector) RunRestore(ctx context.Context, req RestoreRequest) (*Re
 
 		guestPath := strings.TrimRight(staging, `\`) + fmt.Sprintf(`\synosql_rst_%d_%s.bak`, i+1, uuid.NewString()[:6])
 		guestFiles = append(guestFiles, guestPath)
-		attr := types.GuestFileAttributes{}
-		upRaw, err := fm.InitiateFileTransferToGuest(ctx, auth, guestPath, &attr, sz, true)
-		if err != nil {
+		rf, openErr := os.Open(localName)
+		if openErr != nil {
 			_ = os.Remove(localName)
-			return nil, fmt.Errorf("initiate upload to ESXi VM: %w", err)
+			return nil, openErr
 		}
-		upURL, err := rewriteESXiTransferURL(upRaw, e.srv.ESXiHost)
-		if err != nil {
-			_ = os.Remove(localName)
-			return nil, fmt.Errorf("invalid guest upload URL: %w", err)
-		}
-		rf, _ := os.Open(localName)
-		p := soap.Upload{ContentLength: sz, Type: "application/octet-stream"}
-		upErr := c.Client.Upload(ctx, rf, upURL, &p)
+		upErr := e.uploadToGuest(ctx, c, fm, auth, guestPath, rf, sz)
 		_ = rf.Close()
 		_ = os.Remove(localName)
 		if upErr != nil {
@@ -514,17 +611,14 @@ func (e *ESXiConnector) RunRestore(ctx context.Context, req RestoreRequest) (*Re
 		FileMoves:     req.FileMoves,
 		StopAt:        req.StopAt,
 	})
-	sqlHost := e.srv.Host
-	if sqlHost == "" {
-		sqlHost = "localhost"
-	}
-	connStr := buildPSConnectionString(sqlHost, e.srv.SQLPort, e.srv.SQLInstance, e.srv.SQLAuthType, e.srv.SQLUser, e.secrets.SQLPassword, e.srv.TrustCert)
-	outJSON := fmt.Sprintf(`C:\Windows\Temp\synosql_rst_%s.json`, uuid.NewString()[:8])
+	cfg := e.sqlConnConfig()
 
 	if req.Progressf != nil {
 		req.Progressf(70, "Running RESTORE inside ESXi VM via VMware Tools", 0)
 	}
-	raw, err := e.runGuestPS(ctx, c, ops, auth, buildRestorePS(connStr, stmts, outJSON), outJSON)
+	raw, err := e.runGuestPS(ctx, c, ops, auth, func(outJSON string) string {
+		return buildRestorePS(cfg, stmts, outJSON)
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -538,7 +632,6 @@ func (e *ESXiConnector) RunRestore(ctx context.Context, req RestoreRequest) (*Re
 	if !resp.OK {
 		return nil, fmt.Errorf("guest SQL restore error: %s", resp.Error)
 	}
-	_ = http.StatusOK
 	if req.Progressf != nil {
 		req.Progressf(100, "Restore complete", 0)
 	}

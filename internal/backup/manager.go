@@ -127,7 +127,22 @@ func (m *Manager) SyncServer(ctx context.Context, srv *db.Server) (*connector.Di
 // TestConnection tests credentials without mutating stored servers.
 func (m *Manager) TestConnection(ctx context.Context, srv *db.Server, secrets connector.ServerSecrets) (*connector.DiscoveryResult, error) {
 	conn := connector.New(srv, secrets, m.store, m.EffectiveBackupRoot())
-	return conn.Discover(ctx)
+	disc, err := conn.Discover(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if srv.ConnectionMode == "direct_network" && strings.EqualFold(srv.TransferMethod, "smb_pull") {
+		if srv.SMBUser == "" && strings.EqualFold(srv.SQLAuthType, "sql") {
+			disc.SMBWarning = "تنبيه: اتصال SQL نجح، لكن لسحب ملفات الباك اب عبر SMB يجب إدخال مستخدم وباسورد الويندوز (مثل Administrator) في خانة SMB بالأسفل (وليس مستخدم SQL sa)."
+		} else if dc, ok := conn.(*connector.DirectConnector); ok {
+			if smbErr := dc.TestSMB(disc.DefaultBkpPath); smbErr != nil {
+				disc.SMBWarning = fmt.Sprintf("اتصال SQL نجح لكن فحص SMB فشل: %v", smbErr)
+			} else {
+				disc.TransferCheck = "SMB OK"
+			}
+		}
+	}
+	return disc, nil
 }
 
 // TriggerTaskBackup starts an asynchronous backup job for task and requested backupType (FULL/DIFF/LOG).

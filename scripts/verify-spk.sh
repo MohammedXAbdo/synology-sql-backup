@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-1.0.0-0001}"
+VERSION="${VERSION:-1.0.1-0002}"
 SPK_X86="${ROOT}/dist/SynoSQLBackup_x86_64_${VERSION}.spk"
 SPK_ARM="${ROOT}/dist/SynoSQLBackup_aarch64_${VERSION}.spk"
 

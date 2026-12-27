@@ -105,10 +105,11 @@ func (d *DirectConnector) Discover(ctx context.Context) (*DiscoveryResult, error
 	}
 	defer conn.Close()
 
-	var prodVer, majorStr, edition, dataPath, logPath, bkpPath string
+	var machineName, prodVer, majorStr, edition, dataPath, logPath, bkpPath string
 	var engineEd int
 	err = conn.QueryRowContext(ctx, `
 SELECT
+  ISNULL(CAST(SERVERPROPERTY('MachineName') AS NVARCHAR(128)), N''),
   CAST(SERVERPROPERTY('ProductVersion') AS NVARCHAR(128)),
   CAST(SERVERPROPERTY('ProductMajorVersion') AS NVARCHAR(32)),
   CAST(SERVERPROPERTY('Edition') AS NVARCHAR(256)),
@@ -116,7 +117,7 @@ SELECT
   ISNULL(CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS NVARCHAR(512)), N''),
   ISNULL(CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS NVARCHAR(512)), N''),
   ISNULL(CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS NVARCHAR(512)), N'')`).
-		Scan(&prodVer, &majorStr, &edition, &engineEd, &dataPath, &logPath, &bkpPath)
+		Scan(&machineName, &prodVer, &majorStr, &edition, &engineEd, &dataPath, &logPath, &bkpPath)
 	if err != nil {
 		return nil, fmt.Errorf("query SQL SERVERPROPERTY: %w", err)
 	}
@@ -174,12 +175,29 @@ ORDER BY 6 ASC, d.name ASC`)
 	}
 
 	return &DiscoveryResult{
+		MachineName:     strings.TrimSpace(machineName),
 		VersionInfo:     vInfo,
 		DefaultDataPath: dataPath,
 		DefaultLogPath:  logPath,
 		DefaultBkpPath:  bkpPath,
 		Databases:       dbs,
 	}, nil
+}
+
+// TestSMB checks SMB2/3 reachability, NTLM auth, and share mount against the Windows host.
+func (d *DirectConnector) TestSMB(defaultBackupPath string) error {
+	staging := strings.TrimSpace(d.srv.StagingPath)
+	if staging == "" {
+		staging = strings.TrimSpace(defaultBackupPath)
+	}
+	shareName, _ := winPathToSMB(staging, d.srv.SMBShare)
+	session, share, _, err := d.dialSMB(shareName)
+	if err != nil {
+		return err
+	}
+	_ = share.Umount()
+	_ = session.Logoff()
+	return nil
 }
 
 func (d *DirectConnector) dialSMB(shareOverride string) (*smb2.Session, *smb2.Share, string, error) {

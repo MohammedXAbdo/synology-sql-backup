@@ -201,32 +201,42 @@ function openServerDialog() {
   $("#srv-id").value = "";
   $("#srv-test-result").hidden = true;
   $("#srv-vm-select").innerHTML = `<option value="">—</option>`;
+  $("#srv-vm-manual-toggle").checked = false;
+  $("#field-srv-vm-manual").hidden = true;
+  $("#srv-vm-name").value = "";
   updateServerModeUI();
   $("#dlg-server").showModal();
 }
 
 function updateServerModeUI() {
   const mode = document.querySelector('input[name="connection_mode"]:checked')?.value || "direct_network";
-  $("#section-esxi").hidden = mode !== "esxi_guest";
-  $("#section-direct-transfer").hidden = mode !== "direct_network";
+  const isESXi = mode === "esxi_guest";
+  $("#field-srv-host").hidden = isESXi;
+  $("#section-esxi").hidden = !isESXi;
+  $("#section-direct-transfer").hidden = isESXi;
   const tm = $("#srv-transfer-method").value;
   $("#smb-fields").hidden = tm !== "smb_pull";
   $("#unc-fields").hidden = tm !== "unc_push";
+  $("#field-srv-vm-manual").hidden = !isESXi || !$("#srv-vm-manual-toggle").checked;
+  $("#srv-test-result").hidden = true;
 }
 
 function collectServerPayload() {
   const mode = document.querySelector('input[name="connection_mode"]:checked')?.value || "direct_network";
+  const isESXi = mode === "esxi_guest";
+  const manualVM = isESXi && $("#srv-vm-manual-toggle").checked;
+  const selVM = $("#srv-vm-select");
   return {
     name: $("#srv-name").value.trim(),
     connection_mode: mode,
-    host: $("#srv-host").value.trim() || (mode === "esxi_guest" ? "localhost" : ""),
+    host: isESXi ? "" : $("#srv-host").value.trim(),
     sql_port: Number($("#srv-sql-port").value || 1433),
     sql_instance: $("#srv-sql-instance").value.trim(),
     sql_auth_type: $("#srv-sql-auth").value,
     sql_user: $("#srv-sql-user").value.trim(),
     sql_password: $("#srv-sql-pass").value,
     trust_cert: $("#srv-trust-cert").checked,
-    transfer_method: mode === "esxi_guest" ? "esxi_tools" : $("#srv-transfer-method").value,
+    transfer_method: isESXi ? "esxi_tools" : $("#srv-transfer-method").value,
     smb_share: $("#srv-smb-share").value.trim(),
     smb_user: $("#srv-smb-user").value.trim(),
     smb_password: $("#srv-smb-pass").value,
@@ -236,8 +246,8 @@ function collectServerPayload() {
     esxi_user: $("#srv-esxi-user").value.trim(),
     esxi_password: $("#srv-esxi-pass").value,
     esxi_insecure: $("#srv-esxi-insecure").checked,
-    vm_moref: $("#srv-vm-select").value || "",
-    vm_name: $("#srv-vm-name").value.trim() || ($("#srv-vm-select").selectedOptions[0]?.dataset?.name || ""),
+    vm_moref: manualVM ? "" : (selVM.value || ""),
+    vm_name: manualVM ? $("#srv-vm-name").value.trim() : (selVM.selectedOptions[0]?.dataset?.name || ""),
     guest_user: $("#srv-guest-user").value.trim(),
     guest_password: $("#srv-guest-pass").value,
   };
@@ -568,6 +578,10 @@ function wireEvents() {
   // Server dialog toggles
   $$('input[name="connection_mode"]').forEach((r) => r.addEventListener("change", updateServerModeUI));
   $("#srv-transfer-method").addEventListener("change", updateServerModeUI);
+  $("#srv-vm-manual-toggle").addEventListener("change", () => {
+    $("#field-srv-vm-manual").hidden = !$("#srv-vm-manual-toggle").checked;
+    if ($("#srv-vm-manual-toggle").checked) $("#srv-vm-name").focus();
+  });
 
   $("#btn-discover-vms").addEventListener("click", async () => {
     const box = $("#srv-test-result");
@@ -595,16 +609,29 @@ function wireEvents() {
   });
 
   $("#srv-vm-select").addEventListener("change", () => {
-    const name = $("#srv-vm-select").selectedOptions[0]?.dataset?.name;
-    if (name) $("#srv-vm-name").value = name;
+    if (!$("#srv-vm-manual-toggle").checked) {
+      const name = $("#srv-vm-select").selectedOptions[0]?.dataset?.name;
+      if (name) $("#srv-vm-name").value = name;
+    }
   });
 
   $("#btn-test-server").addEventListener("click", async () => {
     const box = $("#srv-test-result");
     try {
       const disc = await api("/api/servers/test", { method: "POST", body: JSON.stringify(collectServerPayload()) });
-      box.className = "alert-box ok";
-      box.textContent = `Connected: ${disc.version_info?.name} (${disc.version_info?.product_version}) — ${(disc.databases || []).length} DB(s) found`;
+      const parts = [
+        `Connected: ${disc.version_info?.name || "SQL Server"} (${disc.version_info?.product_version || ""})`,
+        disc.machine_name ? `Host: ${disc.machine_name}` : "",
+        `${(disc.databases || []).length} DB(s) found`,
+        disc.transfer_check ? `[${disc.transfer_check}]` : "",
+      ].filter(Boolean);
+      if (disc.smb_warning) {
+        box.className = "alert-box warn";
+        box.textContent = `${parts.join(" — ")} | ⚠ ${disc.smb_warning}`;
+      } else {
+        box.className = "alert-box ok";
+        box.textContent = parts.join(" — ");
+      }
       box.hidden = false;
     } catch (err) {
       box.className = "alert-box err";

@@ -17,7 +17,7 @@ type Config struct {
 }
 
 // DefaultVersion is overridden at build time via -ldflags.
-var DefaultVersion = "1.0.0-0001"
+var DefaultVersion = "1.0.1-0002"
 
 // Load builds configuration from environment variables and optional DSM paths,
 // falling back to writable directories so DSM 7 non-root sandboxes always start cleanly.

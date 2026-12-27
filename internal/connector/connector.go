@@ -30,11 +30,14 @@ type VMInfo struct {
 
 // DiscoveryResult contains SQL Server instance metadata and discovered databases.
 type DiscoveryResult struct {
+	MachineName     string                `json:"machine_name,omitempty"`
 	VersionInfo     sqlengine.VersionInfo `json:"version_info"`
 	DefaultDataPath string                `json:"default_data_path"`
 	DefaultLogPath  string                `json:"default_log_path"`
 	DefaultBkpPath  string                `json:"default_backup_path"`
 	Databases       []db.DatabaseInfo     `json:"databases"`
+	TransferCheck   string                `json:"transfer_check,omitempty"`
+	SMBWarning      string                `json:"smb_warning,omitempty"`
 }
 
 // BackupRequest specifies all parameters for one database backup run.

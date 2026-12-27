@@ -9,45 +9,86 @@ func psQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
 }
 
-func buildPSConnectionString(host string, port int, instance, authType, user, pass string, trustCert bool) string {
-	server := strings.TrimSpace(host)
-	if server == "" {
-		server = "localhost"
+func psStringArray(items []string) string {
+	quoted := make([]string, 0, len(items))
+	for _, s := range items {
+		quoted = append(quoted, psQuote(s))
 	}
-	if instance != "" {
-		server = server + `\` + instance
-	} else if port > 0 && port != 1433 {
-		server = fmt.Sprintf("%s,%d", server, port)
+	return "@(" + strings.Join(quoted, ", ") + ")"
+}
+
+// buildSQLAuthConfig holds SQL Server connection parameters passed safely via SqlConnectionStringBuilder.
+type psSQLConnConfig struct {
+	Targets   []string
+	AuthType  string
+	User      string
+	Password  string
+	TrustCert bool
+}
+
+func psSQLHelper(cfg psSQLConnConfig) string {
+	integrated := strings.EqualFold(cfg.AuthType, "windows") || (cfg.User == "" && cfg.Password == "")
+	trust := "$false"
+	if cfg.TrustCert {
+		trust = "$true"
 	}
-	var parts []string
-	parts = append(parts, "Server="+server)
-	parts = append(parts, "Database=master")
-	parts = append(parts, "Connection Timeout=30")
-	if trustCert {
-		parts = append(parts, "TrustServerCertificate=True")
+	intSec := "$false"
+	if integrated {
+		intSec = "$true"
 	}
-	if strings.EqualFold(authType, "windows") || (user == "" && pass == "") {
-		parts = append(parts, "Integrated Security=True")
-	} else {
-		parts = append(parts, "User ID="+user)
-		parts = append(parts, "Password="+pass)
-	}
-	return strings.Join(parts, ";")
+	return fmt.Sprintf(`$targets = %s
+$sqlUser = %s
+$sqlPass = %s
+$useIntegrated = %s
+$trustCert = %s
+
+function Open-SynoSqlConnection {
+  $lastErr = $null
+  foreach ($ds in $targets) {
+    $b = New-Object System.Data.SqlClient.SqlConnectionStringBuilder
+    $b['Data Source'] = $ds
+    $b['Initial Catalog'] = 'master'
+    $b['Connect Timeout'] = 20
+    $b['TrustServerCertificate'] = $trustCert
+    if ($useIntegrated) {
+      $b['Integrated Security'] = $true
+    } else {
+      $b['User ID'] = $sqlUser
+      $b['Password'] = $sqlPass
+    }
+    $c = New-Object System.Data.SqlClient.SqlConnection($b.ConnectionString)
+    try {
+      $c.Open()
+      return $c
+    } catch {
+      $lastErr = $_.Exception.Message
+      try { $c.Dispose() } catch {}
+    }
+  }
+  throw "SQL connection failed (tried $($targets -join ', ')): $lastErr"
+}
+
+function Safe-Str($v) { if ($v -is [DBNull] -or $null -eq $v) { '' } else { [string]$v } }
+function Safe-Int($v) { if ($v -is [DBNull] -or $null -eq $v) { 0 } else { [int]$v } }
+function Safe-Int64($v) { if ($v -is [DBNull] -or $null -eq $v) { [int64]0 } else { [int64]$v } }
+`, psStringArray(cfg.Targets), psQuote(cfg.User), psQuote(cfg.Password), intSec, trust)
 }
 
 // buildDiscoveryPS builds a pure-.NET System.Data.SqlClient PowerShell script that outputs JSON.
-// Works out of the box on Windows Server 2016–2025 without sqlcmd or dbatools.
-func buildDiscoveryPS(connStr, outJSON string) string {
+// Uses SqlConnectionStringBuilder so special characters in passwords never break parsing, and tries
+// local candidate targets first inside Windows Server 2016–2025 VMs.
+func buildDiscoveryPS(cfg psSQLConnConfig, outJSON string) string {
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
-$connStr = %s
 $outFile = %s
-$conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+%s
+$conn = $null
 try {
-  $conn.Open()
+  $conn = Open-SynoSqlConnection
   $cmd = $conn.CreateCommand()
   $cmd.CommandTimeout = 60
   $cmd.CommandText = @"
 SELECT
+  ISNULL(CAST(SERVERPROPERTY('MachineName') AS NVARCHAR(128)), N'') AS machine_name,
   CAST(SERVERPROPERTY('ProductVersion') AS NVARCHAR(128)) AS product_version,
   CAST(SERVERPROPERTY('ProductMajorVersion') AS NVARCHAR(32)) AS major_version,
   CAST(SERVERPROPERTY('Edition') AS NVARCHAR(256)) AS edition,
@@ -60,13 +101,14 @@ SELECT
   $info = @{}
   if ($r.Read()) {
     $info = @{
-      product_version = [string]$r['product_version']
-      major_version = [string]$r['major_version']
-      edition = [string]$r['edition']
-      engine_edition = [int]$r['engine_edition']
-      default_data_path = [string]$r['default_data_path']
-      default_log_path = [string]$r['default_log_path']
-      default_backup_path = [string]$r['default_backup_path']
+      machine_name = Safe-Str $r['machine_name']
+      product_version = Safe-Str $r['product_version']
+      major_version = Safe-Str $r['major_version']
+      edition = Safe-Str $r['edition']
+      engine_edition = Safe-Int $r['engine_edition']
+      default_data_path = Safe-Str $r['default_data_path']
+      default_log_path = Safe-Str $r['default_log_path']
+      default_backup_path = Safe-Str $r['default_backup_path']
     }
   }
   $r.Close()
@@ -101,12 +143,12 @@ ORDER BY is_system ASC, d.name ASC;
     $ld = if ($r2['last_diff'] -is [DBNull]) { '' } else { ([datetime]$r2['last_diff']).ToUniversalTime().ToString('o') }
     $ll = if ($r2['last_log'] -is [DBNull])  { '' } else { ([datetime]$r2['last_log']).ToUniversalTime().ToString('o') }
     $dbs += @{
-      name = [string]$r2['name']
-      recovery_model = [string]$r2['recovery_model_desc']
-      compatibility_level = [int]$r2['compatibility_level']
+      name = Safe-Str $r2['name']
+      recovery_model = Safe-Str $r2['recovery_model_desc']
+      compatibility_level = Safe-Int $r2['compatibility_level']
       size_mb = [double]$r2['size_mb']
-      state_desc = [string]$r2['state_desc']
-      is_system = ([int]$r2['is_system'] -eq 1)
+      state_desc = Safe-Str $r2['state_desc']
+      is_system = ((Safe-Int $r2['is_system']) -eq 1)
       last_full_at = $lf
       last_diff_at = $ld
       last_log_at = $ll
@@ -119,25 +161,25 @@ ORDER BY is_system ASC, d.name ASC;
   @{ error = $_.Exception.Message } | ConvertTo-Json -Depth 4 | Set-Content -Path $outFile -Encoding UTF8
   exit 1
 } finally {
-  $conn.Close()
+  if ($null -ne $conn) { $conn.Close() }
 }
-`, psQuote(connStr), psQuote(outJSON))
+`, psQuote(outJSON), psSQLHelper(cfg))
 }
 
 // buildBackupPS generates the PowerShell script that executes BACKUP, optional VERIFYONLY,
 // HEADERONLY, and FILELISTONLY inside the Windows guest VM and writes metadata JSON.
-func buildBackupPS(connStr, backupSQL, fallbackBackupSQL, verifySQL, headerSQL, fileListSQL, outJSON string) string {
+func buildBackupPS(cfg psSQLConnConfig, backupSQL, fallbackBackupSQL, verifySQL, headerSQL, fileListSQL, outJSON string) string {
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
-$connStr = %s
 $outFile = %s
 $backupSQL = %s
 $fallbackSQL = %s
 $verifySQL = %s
 $headerSQL = %s
 $fileListSQL = %s
-$conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+%s
+$conn = $null
 try {
-  $conn.Open()
+  $conn = Open-SynoSqlConnection
   $usedFallback = $false
   $cmd = $conn.CreateCommand()
   $cmd.CommandTimeout = 0
@@ -170,13 +212,13 @@ try {
   $header = @{}
   if ($hr.Read()) {
     $header = @{
-      first_lsn = [string]$hr['FirstLSN']
-      last_lsn = [string]$hr['LastLSN']
-      checkpoint_lsn = [string]$hr['CheckpointLSN']
-      database_backup_lsn = [string]$hr['DatabaseBackupLSN']
-      recovery_model = [string]$hr['RecoveryModel']
-      compatibility_level = [int]$hr['CompatibilityLevel']
-      backup_size = [int64]$hr['BackupSize']
+      first_lsn = Safe-Str $hr['FirstLSN']
+      last_lsn = Safe-Str $hr['LastLSN']
+      checkpoint_lsn = Safe-Str $hr['CheckpointLSN']
+      database_backup_lsn = Safe-Str $hr['DatabaseBackupLSN']
+      recovery_model = Safe-Str $hr['RecoveryModel']
+      compatibility_level = Safe-Int $hr['CompatibilityLevel']
+      backup_size = Safe-Int64 $hr['BackupSize']
     }
   }
   $hr.Close()
@@ -188,10 +230,10 @@ try {
   $files = @()
   while ($fr.Read()) {
     $files += @{
-      logical_name = [string]$fr['LogicalName']
-      physical_name = [string]$fr['PhysicalName']
-      type = [string]$fr['Type']
-      size = [int64]$fr['Size']
+      logical_name = Safe-Str $fr['LogicalName']
+      physical_name = Safe-Str $fr['PhysicalName']
+      type = Safe-Str $fr['Type']
+      size = Safe-Int64 $fr['Size']
     }
   }
   $fr.Close()
@@ -201,25 +243,20 @@ try {
   @{ error = $_.Exception.Message } | ConvertTo-Json -Depth 4 | Set-Content -Path $outFile -Encoding UTF8
   exit 1
 } finally {
-  $conn.Close()
+  if ($null -ne $conn) { $conn.Close() }
 }
-`, psQuote(connStr), psQuote(outJSON), psQuote(backupSQL), psQuote(fallbackBackupSQL), psQuote(verifySQL), psQuote(headerSQL), psQuote(fileListSQL))
+`, psQuote(outJSON), psQuote(backupSQL), psQuote(fallbackBackupSQL), psQuote(verifySQL), psQuote(headerSQL), psQuote(fileListSQL), psSQLHelper(cfg))
 }
 
 // buildRestorePS executes a list of ordered T-SQL restore statements inside the Windows guest VM.
-func buildRestorePS(connStr string, stmts []string, outJSON string) string {
-	var quoted []string
-	for _, s := range stmts {
-		quoted = append(quoted, psQuote(s))
-	}
-	arr := "@(" + strings.Join(quoted, ", ") + ")"
+func buildRestorePS(cfg psSQLConnConfig, stmts []string, outJSON string) string {
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
-$connStr = %s
 $outFile = %s
 $stmts = %s
-$conn = New-Object System.Data.SqlClient.SqlConnection($connStr)
+%s
+$conn = $null
 try {
-  $conn.Open()
+  $conn = Open-SynoSqlConnection
   $idx = 0
   foreach ($sql in $stmts) {
     $idx++
@@ -233,7 +270,7 @@ try {
   @{ ok = $false; error = $_.Exception.Message } | ConvertTo-Json -Depth 4 | Set-Content -Path $outFile -Encoding UTF8
   exit 1
 } finally {
-  $conn.Close()
+  if ($null -ne $conn) { $conn.Close() }
 }
-`, psQuote(connStr), psQuote(outJSON), arr)
+`, psQuote(outJSON), psStringArray(stmts), psSQLHelper(cfg))
 }

@@ -267,10 +267,6 @@ func (s *Server) payloadToServer(p serverPayload, existing *db.Server) (*db.Serv
 	if existing != nil {
 		*srv = *existing
 	}
-	srv.Name = strings.TrimSpace(p.Name)
-	if srv.Name == "" {
-		return nil, connector.ServerSecrets{}, fmt.Errorf("server name is required")
-	}
 	srv.ConnectionMode = p.ConnectionMode
 	if srv.ConnectionMode == "" {
 		srv.ConnectionMode = "direct_network"
@@ -295,6 +291,34 @@ func (s *Server) payloadToServer(p serverPayload, existing *db.Server) (*db.Serv
 			srv.TransferMethod = "smb_pull"
 		}
 	}
+	srv.ESXiHost = strings.TrimSpace(p.ESXiHost)
+	srv.ESXiUser = strings.TrimSpace(p.ESXiUser)
+	srv.ESXiInsecure = p.ESXiInsecure
+	srv.VMMoRef = strings.TrimSpace(p.VMMoRef)
+	srv.VMName = strings.TrimSpace(p.VMName)
+
+	srv.Name = strings.TrimSpace(p.Name)
+	if srv.Name == "" {
+		if srv.ConnectionMode == "esxi_guest" {
+			if srv.VMName != "" {
+				srv.Name = srv.VMName
+			} else if srv.ESXiHost != "" {
+				srv.Name = srv.ESXiHost
+			} else {
+				srv.Name = "SQL-VM"
+			}
+		} else {
+			if srv.Host != "" {
+				if srv.SQLInstance != "" {
+					srv.Name = srv.Host + `\` + srv.SQLInstance
+				} else {
+					srv.Name = srv.Host
+				}
+			} else {
+				srv.Name = "SQL-Server"
+			}
+		}
+	}
 	srv.SMBHost = strings.TrimSpace(p.SMBHost)
 	srv.SMBPort = p.SMBPort
 	if srv.SMBPort <= 0 {
@@ -305,11 +329,6 @@ func (s *Server) payloadToServer(p serverPayload, existing *db.Server) (*db.Serv
 	srv.SMBDomain = strings.TrimSpace(p.SMBDomain)
 	srv.UNCPath = strings.TrimSpace(p.UNCPath)
 	srv.StagingPath = strings.TrimSpace(p.StagingPath)
-	srv.ESXiHost = strings.TrimSpace(p.ESXiHost)
-	srv.ESXiUser = strings.TrimSpace(p.ESXiUser)
-	srv.ESXiInsecure = p.ESXiInsecure
-	srv.VMMoRef = strings.TrimSpace(p.VMMoRef)
-	srv.VMName = strings.TrimSpace(p.VMName)
 	srv.GuestUser = strings.TrimSpace(p.GuestUser)
 	if p.SQLMajorVer > 0 {
 		srv.SQLMajorVersion = p.SQLMajorVer
@@ -411,6 +430,14 @@ func (s *Server) handleCreateServer(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	disc, syncErr := s.manager.SyncServer(ctx, srv)
 	srv, _ = s.store.GetServer(srv.ID)
+	if strings.TrimSpace(p.Name) == "" && disc != nil && disc.MachineName != "" && srv != nil {
+		if srv.ConnectionMode == "direct_network" && srv.Host != "" {
+			srv.Name = fmt.Sprintf("%s (%s)", disc.MachineName, srv.Host)
+		} else if srv.ConnectionMode == "esxi_guest" && srv.VMName == "" {
+			srv.Name = disc.MachineName
+		}
+		_ = s.store.UpdateServer(srv)
+	}
 	resp := map[string]any{"server": srv}
 	if disc != nil {
 		resp["discovery"] = disc

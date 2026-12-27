@@ -370,12 +370,12 @@
 
         <div class="form-row-2">
           <label class="field">
-            <span data-i18n="srv_name">اسم السيرفر</span>
-            <input type="text" id="srv-name" required autofocus placeholder="WIN-SQL2025-ERP">
+            <span data-i18n="srv_name">اسم وصفي للعرض (اختياري)</span>
+            <input type="text" id="srv-name" autofocus placeholder="تلقائي من اسم الـ VM أو الـ IP (مثال: سيرفر الحسابات)">
           </label>
-          <label class="field">
+          <label class="field" id="field-srv-host">
             <span data-i18n="srv_host">عنوان IP / Hostname لـ SQL Server</span>
-            <input type="text" id="srv-host" dir="ltr" placeholder="192.168.10.25 (أو localhost لـ ESXi)">
+            <input type="text" id="srv-host" dir="ltr" placeholder="192.168.10.25">
           </label>
         </div>
 
@@ -391,13 +391,12 @@
             <label class="check-row"><input type="checkbox" id="srv-esxi-insecure" checked><span data-i18n="esxi_insecure">تجاوز شهادة SSL الذاتية</span></label>
             <button type="button" id="btn-discover-vms" class="btn btn-secondary btn-sm" data-i18n="btn_discover_vms">اكتشاف الـ VMs من ESXi</button>
           </div>
-          <div class="form-row-2">
-            <label class="field">
-              <span data-i18n="srv_vm_select">الآلة الافتراضية (VM Name)</span>
-              <select id="srv-vm-select" dir="ltr"><option value="">— اختر بعد الاكتشاف أو اكتب يدوياً —</option></select>
-            </label>
-            <label class="field"><span data-i18n="srv_vm_manual">اسم VM / MoRef (يدوي)</span><input type="text" id="srv-vm-name" dir="ltr" placeholder="WIN2025-SQL"></label>
-          </div>
+          <label class="field">
+            <span data-i18n="srv_vm_select">الآلة الافتراضية (VM Name)</span>
+            <select id="srv-vm-select" dir="ltr"><option value="">— اضغط اكتشاف الـ VMs أولاً —</option></select>
+          </label>
+          <label class="check-row"><input type="checkbox" id="srv-vm-manual-toggle"><span data-i18n="srv_vm_manual_toggle">إدخال اسم الـ VM يدوياً بدون اكتشاف</span></label>
+          <label class="field" id="field-srv-vm-manual" hidden><span data-i18n="srv_vm_manual">اسم VM / MoRef (يدوي)</span><input type="text" id="srv-vm-name" dir="ltr" placeholder="Main ERP"></label>
           <div class="form-row-2">
             <label class="field"><span data-i18n="srv_guest_user">مستخدم Windows داخل الـ VM</span><input type="text" id="srv-guest-user" dir="ltr" placeholder="Administrator"></label>
             <label class="field"><span data-i18n="srv_guest_pass">كلمة مرور Windows Guest</span><input type="password" id="srv-guest-pass" dir="ltr"></label>
@@ -440,8 +439,8 @@
           </div>
           <div id="smb-fields" class="form-row-3">
             <label class="field"><span>SMB Share (مثال: C$ أو SQLStage$)</span><input type="text" id="srv-smb-share" dir="ltr" placeholder="تلقائي من المسار"></label>
-            <label class="field"><span>SMB User</span><input type="text" id="srv-smb-user" dir="ltr"></label>
-            <label class="field"><span>SMB Password</span><input type="password" id="srv-smb-pass" dir="ltr"></label>
+            <label class="field"><span data-i18n="srv_smb_user">مستخدم Windows للـ SMB (مثال: Administrator)</span><input type="text" id="srv-smb-user" dir="ltr" placeholder="Administrator"></label>
+            <label class="field"><span data-i18n="srv_smb_pass">كلمة مرور Windows</span><input type="password" id="srv-smb-pass" dir="ltr"></label>
           </div>
           <div id="unc-fields" hidden>
             <label class="field"><span>Synology UNC Path</span><input type="text" id="srv-unc-path" dir="ltr" placeholder="\\192.168.1.50\SQLBackups\_unc_staging"></label>
