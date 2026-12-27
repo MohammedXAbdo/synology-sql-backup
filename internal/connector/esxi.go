@@ -251,7 +251,7 @@ func (e *ESXiConnector) sqlConnConfig() psSQLConnConfig {
 	}
 }
 
-func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *guest.OperationsManager, auth *types.NamePasswordAuthentication, scriptBuilder func(outJSON string) string) ([]byte, error) {
+func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *guest.OperationsManager, auth *types.NamePasswordAuthentication, scriptBuilder func(progJSON, outJSON string) string, onProgress func([]byte)) ([]byte, error) {
 	fm, err := ops.FileManager(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("guest FileManager: %w", err)
@@ -269,12 +269,26 @@ func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *
 	if sTmpErr != nil || scriptPath == "" {
 		scriptPath = fmt.Sprintf(`C:\Windows\Temp\synosql_%s.ps1`, uuid.NewString()[:8])
 	}
+	progJSON := ""
+	if onProgress != nil {
+		pPath, pTmpErr := fm.CreateTemporaryFile(ctx, auth, "synosql-prog-", ".json", "")
+		if pTmpErr != nil || pPath == "" {
+			progJSON = fmt.Sprintf(`C:\Windows\Temp\synosql_prog_%s.json`, uuid.NewString()[:8])
+		} else {
+			progJSON = pPath
+		}
+	}
 	defer func() {
-		_ = fm.DeleteFile(ctx, auth, scriptPath)
-		_ = fm.DeleteFile(ctx, auth, outJSON)
+		bgCtx, bgCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer bgCancel()
+		_ = fm.DeleteFile(bgCtx, auth, scriptPath)
+		_ = fm.DeleteFile(bgCtx, auth, outJSON)
+		if progJSON != "" {
+			_ = fm.DeleteFile(bgCtx, auth, progJSON)
+		}
 	}()
 
-	script := scriptBuilder(outJSON)
+	script := scriptBuilder(progJSON, outJSON)
 	scriptBytes := []byte(script)
 
 	const psExe = `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
@@ -298,12 +312,33 @@ func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *
 		return nil, fmt.Errorf("start PowerShell inside VM: %w", err)
 	}
 
+	readProg := func() {
+		if onProgress == nil || progJSON == "" {
+			return
+		}
+		prc, _, pErr := e.downloadFromGuest(ctx, c, fm, auth, progJSON)
+		if pErr != nil {
+			return
+		}
+		pdata, rErr := io.ReadAll(io.LimitReader(prc, 256*1024))
+		_ = prc.Close()
+		if rErr == nil && len(pdata) > 0 {
+			onProgress(bytes.TrimPrefix(pdata, []byte{0xEF, 0xBB, 0xBF}))
+		}
+	}
+
 	var exitCode int32
+	pollCount := 0
 	for {
 		select {
 		case <-ctx.Done():
+			_ = pm.TerminateProcess(context.Background(), auth, pid)
 			return nil, ctx.Err()
 		case <-time.After(750 * time.Millisecond):
+		}
+		pollCount++
+		if pollCount%2 == 0 {
+			readProg()
 		}
 		procs, err := pm.ListProcesses(ctx, auth, []int64{pid})
 		if err != nil {
@@ -314,6 +349,7 @@ func (e *ESXiConnector) runGuestPS(ctx context.Context, c *govmomi.Client, ops *
 			break
 		}
 	}
+	readProg()
 
 	rc, _, err := e.downloadFromGuest(ctx, c, fm, auth, outJSON)
 	if err != nil {
@@ -351,9 +387,9 @@ func (e *ESXiConnector) Discover(ctx context.Context) (*DiscoveryResult, error) 
 	defer func() { _ = c.Logout(ctx) }()
 
 	cfg := e.sqlConnConfig()
-	raw, err := e.runGuestPS(ctx, c, ops, auth, func(outJSON string) string {
+	raw, err := e.runGuestPS(ctx, c, ops, auth, func(_, outJSON string) string {
 		return buildDiscoveryPS(cfg, outJSON)
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -437,24 +473,92 @@ func (e *ESXiConnector) RunBackup(ctx context.Context, req BackupRequest) (*Back
 		verifySQL = sqlengine.BuildVerifyOnlySQL(guestBkpPath, req.Checksum)
 	}
 
-	if req.Progressf != nil {
-		req.Progressf(20, "Executing SQL backup inside ESXi VM via VMware Tools", 0)
-	}
-	if req.Logf != nil {
-		req.Logf("Running via ESXi Guest Operations on VM %s: %s", e.srv.VMName, bkpSQL)
-	}
+	vInit := verifyInitial(req.VerifyOnly)
+	req.progress(JobProgress{Pct: 12, Phase: "connect", Step: "Executing SQL backup inside ESXi VM via VMware Tools", VerifyStatus: vInit})
+	req.log("SQL", "Running via ESXi Guest Operations on VM %s: %s", e.srv.VMName, bkpSQL)
 
 	fm, err := ops.FileManager(ctx)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
-		_ = fm.DeleteFile(ctx, auth, guestBkpPath)
+		bgCtx, bgCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer bgCancel()
+		_ = fm.DeleteFile(bgCtx, auth, guestBkpPath)
 	}()
 
-	raw, err := e.runGuestPS(ctx, c, ops, auth, func(outJSON string) string {
-		return buildBackupPS(cfg, bkpSQL, fallbackSQL, verifySQL, sqlengine.BuildHeaderOnlySQL(guestBkpPath), sqlengine.BuildFileListOnlySQL(guestBkpPath), outJSON)
-	})
+	seenLogs := 0
+	var lastVerifyStatus = vInit
+	var lastVerifyPct = 0
+	if !req.VerifyOnly {
+		lastVerifyPct = 100
+	}
+	onGuestProg := func(pdata []byte) {
+		var gp struct {
+			Phase        string `json:"phase"`
+			SQLPct       int    `json:"sql_pct"`
+			VerifyStatus string `json:"verify_status"`
+			VerifyPct    int    `json:"verify_pct"`
+			Step         string `json:"step"`
+			Logs         []struct {
+				TS    string `json:"ts"`
+				Level string `json:"level"`
+				Msg   string `json:"msg"`
+			} `json:"logs"`
+		}
+		if err := json.Unmarshal(pdata, &gp); err != nil {
+			return
+		}
+		for i := seenLogs; i < len(gp.Logs); i++ {
+			lvl := gp.Logs[i].Level
+			if lvl == "" {
+				lvl = "SQL"
+			}
+			req.log(lvl, "%s", gp.Logs[i].Msg)
+		}
+		if len(gp.Logs) > seenLogs {
+			seenLogs = len(gp.Logs)
+		}
+		vs := gp.VerifyStatus
+		if vs == "" {
+			vs = lastVerifyStatus
+		}
+		vp := gp.VerifyPct
+		if vs == "passed" || vs == "skipped" {
+			vp = 100
+		}
+		lastVerifyStatus = vs
+		lastVerifyPct = vp
+
+		pct := 14
+		phase := gp.Phase
+		switch gp.Phase {
+		case "connect":
+			pct = 12
+		case "sql_backup":
+			pct = 14 + min(max(gp.SQLPct, 0), 100)*30/100
+		case "verify":
+			pct = 45 + min(max(vp, 0), 100)*17/100
+		case "metadata":
+			pct = 64
+			phase = "verify"
+		}
+		step := gp.Step
+		if step == "" {
+			step = "Executing SQL Server backup inside VM"
+		}
+		req.progress(JobProgress{
+			Pct:          pct,
+			Phase:        phase,
+			Step:         step,
+			VerifyStatus: vs,
+			VerifyPct:    vp,
+		})
+	}
+
+	raw, err := e.runGuestPS(ctx, c, ops, auth, func(progJSON, outJSON string) string {
+		return buildBackupPS(cfg, bkpSQL, fallbackSQL, verifySQL, sqlengine.BuildHeaderOnlySQL(guestBkpPath), sqlengine.BuildFileListOnlySQL(guestBkpPath), progJSON, outJSON)
+	}, onGuestProg)
 	if err != nil {
 		return nil, err
 	}
@@ -482,17 +586,40 @@ func (e *ESXiConnector) RunBackup(ctx context.Context, req BackupRequest) (*Back
 	if resp.UsedFallback {
 		sqlAlgo = "MSZIP"
 	}
-
-	if req.Progressf != nil {
-		req.Progressf(65, "Downloading backup over ESXi HTTPS channel", 0)
+	if resp.Verified {
+		lastVerifyStatus = "passed"
+		lastVerifyPct = 100
+	} else if !req.VerifyOnly {
+		lastVerifyStatus = "skipped"
+		lastVerifyPct = 100
 	}
-	rc, _, err := e.downloadFromGuest(ctx, c, fm, auth, guestBkpPath)
+
+	req.progress(JobProgress{Pct: 65, Phase: "transfer", Step: "Downloading backup over ESXi HTTPS channel", VerifyStatus: lastVerifyStatus, VerifyPct: lastVerifyPct})
+	rc, totalBytes, err := e.downloadFromGuest(ctx, c, fm, auth, guestBkpPath)
 	if err != nil {
 		return nil, fmt.Errorf("download backup from ESXi guest: %w", err)
 	}
 	defer rc.Close()
+	req.log("STREAM", "Downloading backup over ESXi HTTPS (%d bytes)...", totalBytes)
 
-	res, err := writeStreamFile(req.DestFilePath, rc, crypto.ArchiveOptions{
+	pr := newProgressReader(rc, totalBytes, func(done, total, bps int64) {
+		pct := 65
+		if total > 0 {
+			pct = 65 + int(float64(done)/float64(total)*32)
+		}
+		req.progress(JobProgress{
+			Pct:          min(pct, 97),
+			Phase:        "transfer",
+			Step:         "Downloading backup over ESXi HTTPS channel",
+			VerifyStatus: lastVerifyStatus,
+			VerifyPct:    lastVerifyPct,
+			BytesDone:    done,
+			BytesTotal:   total,
+			SpeedBps:     bps,
+		})
+	})
+
+	res, err := writeStreamFile(req.DestFilePath, pr, crypto.ArchiveOptions{
 		CompressGzip: nasGzip,
 		EncryptAES:   req.EncryptAES,
 		Passphrase:   req.Passphrase,
@@ -501,9 +628,7 @@ func (e *ESXiConnector) RunBackup(ctx context.Context, req BackupRequest) (*Back
 		return nil, err
 	}
 
-	if req.Progressf != nil {
-		req.Progressf(98, "ESXi backup stream finalized", res.StoredBytes)
-	}
+	req.progress(JobProgress{Pct: 98, Phase: "finalize", Step: "ESXi backup stream finalized", VerifyStatus: lastVerifyStatus, VerifyPct: lastVerifyPct, BytesDone: res.StoredBytes, BytesTotal: res.SourceBytes})
 	return &BackupResult{
 		SQLAlgo:         sqlAlgo,
 		Compressed:      sqlAlgo != "" || nasGzip,
@@ -616,9 +741,9 @@ func (e *ESXiConnector) RunRestore(ctx context.Context, req RestoreRequest) (*Re
 	if req.Progressf != nil {
 		req.Progressf(70, "Running RESTORE inside ESXi VM via VMware Tools", 0)
 	}
-	raw, err := e.runGuestPS(ctx, c, ops, auth, func(outJSON string) string {
+	raw, err := e.runGuestPS(ctx, c, ops, auth, func(_, outJSON string) string {
 		return buildRestorePS(cfg, stmts, outJSON)
-	})
+	}, nil)
 	if err != nil {
 		return nil, err
 	}

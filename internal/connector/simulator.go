@@ -103,11 +103,13 @@ func (s *SimulatorConnector) Discover(ctx context.Context) (*DiscoveryResult, er
 
 func (s *SimulatorConnector) RunBackup(ctx context.Context, req BackupRequest) (*BackupResult, error) {
 	started := time.Now().UTC()
-	if req.Logf != nil {
-		req.Logf("[LAB] Connecting to ESXi VM %s (%s)...", s.srv.VMName, s.srv.SQLVersionName)
-	}
-	if req.Progressf != nil {
-		req.Progressf(15, "Preparing SQL Server backup command", 0)
+	vInit := verifyInitial(req.VerifyOnly)
+	req.log("INIT", "[LAB] Connecting to ESXi VM %s (%s)...", s.srv.VMName, s.srv.SQLVersionName)
+	req.progress(JobProgress{Pct: 10, Phase: "connect", Step: "Connecting to SQL Server inside Lab VM", VerifyStatus: vInit})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(150 * time.Millisecond):
 	}
 
 	sqlAlgo, nasGzip := sqlengine.ResolveCompression(req.CompressionMode, s.srv.SQLMajorVersion, s.srv.SQLEdition)
@@ -120,9 +122,15 @@ func (s *SimulatorConnector) RunBackup(ctx context.Context, req BackupRequest) (
 		CopyOnly:     req.CopyOnly,
 		SQLAlgo:      sqlAlgo,
 	})
-	if req.Logf != nil {
-		req.Logf("[LAB] Executing T-SQL: %s", bkpSQL)
+	req.log("SQL", "[LAB] Executing T-SQL: %s", bkpSQL)
+	req.progress(JobProgress{Pct: 22, Phase: "sql_backup", Step: "SQL Server BACKUP: 35%", VerifyStatus: vInit})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(180 * time.Millisecond):
 	}
+	req.progress(JobProgress{Pct: 40, Phase: "sql_backup", Step: "SQL Server BACKUP: 100%", VerifyStatus: vInit})
+	req.log("OK", "[LAB] SQL Server BACKUP completed on VM staging disk")
 
 	// Build a realistic structured payload that behaves cleanly under compression, AES-256-GCM, and browser download.
 	baseLSN := fmt.Sprintf("420000%04d00001", time.Now().Unix()%9000+1000)
@@ -132,20 +140,20 @@ func (s *SimulatorConnector) RunBackup(ctx context.Context, req BackupRequest) (
 		{LogicalName: req.DatabaseName + "_Log", PhysicalName: fmt.Sprintf(`%s\%s_log.ldf`, s.srv.DefaultLogPath, req.DatabaseName), Type: "L", Size: 64 * 1024 * 1024},
 	}
 	payloadHeader, _ := json.MarshalIndent(map[string]any{
-		"format":              "SYNOSQLBACKUP_LAB_MDF_STREAM",
-		"server":              s.srv.Name,
-		"sql_version":         s.srv.SQLVersionName,
-		"sql_major_version":   s.srv.SQLMajorVersion,
-		"database":            req.DatabaseName,
-		"backup_type":         req.BackupType,
-		"compression_algo":    sqlAlgo,
-		"nas_gzip":            nasGzip,
-		"encrypted":           req.EncryptAES,
-		"checksum":            req.Checksum,
-		"first_lsn":           baseLSN,
-		"last_lsn":            lastLSN,
-		"logical_files":       logicalFiles,
-		"created_at":          started.Format(time.RFC3339),
+		"format":            "SYNOSQLBACKUP_LAB_MDF_STREAM",
+		"server":            s.srv.Name,
+		"sql_version":       s.srv.SQLVersionName,
+		"sql_major_version": s.srv.SQLMajorVersion,
+		"database":          req.DatabaseName,
+		"backup_type":       req.BackupType,
+		"compression_algo":  sqlAlgo,
+		"nas_gzip":          nasGzip,
+		"encrypted":         req.EncryptAES,
+		"checksum":          req.Checksum,
+		"first_lsn":         baseLSN,
+		"last_lsn":          lastLSN,
+		"logical_files":     logicalFiles,
+		"created_at":        started.Format(time.RFC3339),
 	}, "", "  ")
 
 	var raw bytes.Buffer
@@ -165,8 +173,40 @@ func (s *SimulatorConnector) RunBackup(ctx context.Context, req BackupRequest) (
 		raw.WriteByte('\n')
 	}
 
-	if req.Progressf != nil {
-		req.Progressf(60, "Streaming backup to Synology NAS storage", int64(raw.Len()))
+	verified := false
+	verifyStatus := "skipped"
+	if req.VerifyOnly {
+		verifyStatus = "running"
+		req.log("VERIFY", "[LAB] Executing: %s", sqlengine.BuildVerifyOnlySQL("backup.bak", req.Checksum))
+		for _, vp := range []int{35, 75, 100} {
+			req.progress(JobProgress{
+				Pct:          44 + vp*18/100,
+				Phase:        "verify",
+				Step:         fmt.Sprintf("RESTORE VERIFYONLY: %d%%", vp),
+				VerifyStatus: "running",
+				VerifyPct:    vp,
+			})
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(140 * time.Millisecond):
+			}
+		}
+		req.log("OK", "[LAB] The backup set on file 1 is valid — CHECKSUM verified.")
+		verified = true
+		verifyStatus = "passed"
+		req.progress(JobProgress{Pct: 62, Phase: "verify", Step: "Backup integrity verified", VerifyStatus: "passed", VerifyPct: 100})
+	} else {
+		req.log("VERIFY", "[LAB] RESTORE VERIFYONLY skipped by task policy")
+	}
+
+	totalBytes := int64(raw.Len())
+	req.log("STREAM", "[LAB] Streaming backup archive (%d bytes) to Synology NAS...", totalBytes)
+	req.progress(JobProgress{Pct: 72, Phase: "transfer", Step: "Streaming backup to Synology NAS storage", VerifyStatus: verifyStatus, VerifyPct: 100, BytesDone: totalBytes / 2, BytesTotal: totalBytes, SpeedBps: totalBytes * 2})
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(150 * time.Millisecond):
 	}
 
 	res, err := writeStreamFile(req.DestFilePath, &raw, crypto.ArchiveOptions{
@@ -178,18 +218,7 @@ func (s *SimulatorConnector) RunBackup(ctx context.Context, req BackupRequest) (
 		return nil, err
 	}
 
-	verified := false
-	if req.VerifyOnly {
-		if req.Logf != nil {
-			req.Logf("[LAB] Executing: %s", sqlengine.BuildVerifyOnlySQL("backup.bak", req.Checksum))
-			req.Logf("[LAB] The backup set on file 1 is valid.")
-		}
-		verified = true
-	}
-
-	if req.Progressf != nil {
-		req.Progressf(95, "Finalizing backup catalog and LSN metadata", res.StoredBytes)
-	}
+	req.progress(JobProgress{Pct: 95, Phase: "finalize", Step: "Finalizing backup catalog and LSN metadata", VerifyStatus: verifyStatus, VerifyPct: 100, BytesDone: res.StoredBytes, BytesTotal: res.SourceBytes, SpeedBps: res.SourceBytes * 3})
 
 	recoveryModel := "FULL"
 	compat := sqlengine.DefaultCompatLevel(s.srv.SQLMajorVersion)
@@ -203,7 +232,7 @@ func (s *SimulatorConnector) RunBackup(ctx context.Context, req BackupRequest) (
 		}
 	}
 
-	time.Sleep(180 * time.Millisecond)
+	time.Sleep(120 * time.Millisecond)
 	return &BackupResult{
 		SQLAlgo:         sqlAlgo,
 		Compressed:      sqlAlgo != "" || nasGzip,

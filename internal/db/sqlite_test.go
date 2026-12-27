@@ -97,3 +97,82 @@ func TestStoreCRUD(t *testing.T) {
 		t.Fatalf("expected setting ar, got %q (found=%v err=%v)", lang, found, err)
 	}
 }
+
+func TestJobProgressAndLifecycle(t *testing.T) {
+	s, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatalf("Open: %v", err)
+	}
+	defer s.Close()
+
+	j1 := &Job{
+		ID:               "job-run1",
+		JobType:          "BACKUP",
+		ServerName:       "Main ERP",
+		DatabaseName:     "ERP_Prod",
+		BackupType:       "FULL",
+		Status:           "running",
+		ProgressPct:      48,
+		CurrentStep:      "Verifying backup",
+		BytesTransferred: 1024,
+		BytesTotal:       4096,
+		SpeedBps:         512,
+		Phase:            "verify",
+		VerifyStatus:     "running",
+		VerifyPct:        60,
+	}
+	if err := s.CreateJob(j1); err != nil {
+		t.Fatalf("CreateJob j1: %v", err)
+	}
+	got, err := s.GetJob("job-run1")
+	if err != nil {
+		t.Fatalf("GetJob: %v", err)
+	}
+	if got.Phase != "verify" || got.VerifyStatus != "running" || got.VerifyPct != 60 || got.BytesTotal != 4096 || got.SpeedBps != 512 {
+		t.Fatalf("unexpected job fields: %+v", got)
+	}
+
+	j1.VerifyStatus = "passed"
+	j1.VerifyPct = 100
+	j1.Status = "completed"
+	j1.Phase = "done"
+	j1.ProgressPct = 100
+	if err := s.UpdateJob(j1); err != nil {
+		t.Fatalf("UpdateJob: %v", err)
+	}
+
+	j2 := &Job{
+		ID:           "job-stale",
+		JobType:      "BACKUP",
+		ServerName:   "Main ERP",
+		DatabaseName: "ERP_Prod",
+		BackupType:   "DIFF",
+		Status:       "running",
+		ProgressPct:  5,
+		Phase:        "queued",
+		VerifyStatus: "pending",
+	}
+	if err := s.CreateJob(j2); err != nil {
+		t.Fatalf("CreateJob j2: %v", err)
+	}
+
+	// ClearFinishedJobs removes completed j1 and keeps running j2.
+	cleared, err := s.ClearFinishedJobs()
+	if err != nil || cleared != 1 {
+		t.Fatalf("expected 1 cleared finished job, got %d (err=%v)", cleared, err)
+	}
+
+	// CleanupStaleRunningJobs marks leftover running j2 as failed on restart.
+	cleaned, err := s.CleanupStaleRunningJobs()
+	if err != nil || cleaned != 1 {
+		t.Fatalf("expected 1 stale job cleaned, got %d (err=%v)", cleaned, err)
+	}
+	stale, err := s.GetJob("job-stale")
+	if err != nil {
+		t.Fatalf("GetJob stale: %v", err)
+	}
+	if stale.Status != "failed" || stale.Phase != "done" || stale.CompletedAt == "" {
+		t.Fatalf("unexpected cleaned stale job: %+v", stale)
+	}
+}
+

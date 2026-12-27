@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -172,6 +173,11 @@ type Job struct {
 	ProgressPct      int    `json:"progress_pct"`
 	CurrentStep      string `json:"current_step"`
 	BytesTransferred int64  `json:"bytes_transferred"`
+	BytesTotal       int64  `json:"bytes_total"`
+	SpeedBps         int64  `json:"speed_bps"`
+	Phase            string `json:"phase"`         // queued | connect | sql_backup | verify | transfer | finalize | done
+	VerifyStatus     string `json:"verify_status"` // pending | running | passed | skipped | failed
+	VerifyPct        int    `json:"verify_pct"`
 	Summary          string `json:"summary"`
 	ErrorMessage     string `json:"error_message"`
 	LogsText         string `json:"logs_text"`
@@ -357,6 +363,11 @@ CREATE TABLE IF NOT EXISTS jobs (
   progress_pct INTEGER DEFAULT 0,
   current_step TEXT DEFAULT '',
   bytes_transferred INTEGER DEFAULT 0,
+  bytes_total INTEGER DEFAULT 0,
+  speed_bps INTEGER DEFAULT 0,
+  phase TEXT DEFAULT '',
+  verify_status TEXT DEFAULT '',
+  verify_pct INTEGER DEFAULT 0,
   summary TEXT DEFAULT '',
   error_message TEXT DEFAULT '',
   logs_text TEXT DEFAULT '',
@@ -373,6 +384,20 @@ CREATE TABLE IF NOT EXISTS settings (
 `
 	if _, err := s.db.Exec(schema); err != nil {
 		return fmt.Errorf("migrate schema: %w", err)
+	}
+	alterStmts := []string{
+		"ALTER TABLE jobs ADD COLUMN phase TEXT DEFAULT ''",
+		"ALTER TABLE jobs ADD COLUMN verify_status TEXT DEFAULT ''",
+		"ALTER TABLE jobs ADD COLUMN verify_pct INTEGER DEFAULT 0",
+		"ALTER TABLE jobs ADD COLUMN bytes_total INTEGER DEFAULT 0",
+		"ALTER TABLE jobs ADD COLUMN speed_bps INTEGER DEFAULT 0",
+	}
+	for _, stmt := range alterStmts {
+		if _, err := s.db.Exec(stmt); err != nil {
+			if !strings.Contains(strings.ToLower(err.Error()), "duplicate column") {
+				return fmt.Errorf("alter jobs schema (%s): %w", stmt, err)
+			}
+		}
 	}
 	return nil
 }
@@ -894,19 +919,23 @@ func (s *Store) CreateJob(j *Job) error {
 	_, err := s.db.Exec(`
 INSERT INTO jobs (
   id, job_type, task_id, server_id, server_name, database_name, backup_type, status,
-  progress_pct, current_step, bytes_transferred, summary, error_message, logs_text, started_at, completed_at
-) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+  progress_pct, current_step, bytes_transferred, bytes_total, speed_bps, phase, verify_status, verify_pct,
+  summary, error_message, logs_text, started_at, completed_at
+) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
 		j.ID, j.JobType, j.TaskID, j.ServerID, j.ServerName, j.DatabaseName, j.BackupType, j.Status,
-		j.ProgressPct, j.CurrentStep, j.BytesTransferred, j.Summary, j.ErrorMessage, j.LogsText, j.StartedAt, j.CompletedAt,
+		j.ProgressPct, j.CurrentStep, j.BytesTransferred, j.BytesTotal, j.SpeedBps, j.Phase, j.VerifyStatus, j.VerifyPct,
+		j.Summary, j.ErrorMessage, j.LogsText, j.StartedAt, j.CompletedAt,
 	)
 	return err
 }
 
 func (s *Store) UpdateJob(j *Job) error {
 	_, err := s.db.Exec(`
-UPDATE jobs SET status=?, progress_pct=?, current_step=?, bytes_transferred=?, summary=?, error_message=?, logs_text=?, completed_at=?
+UPDATE jobs SET status=?, progress_pct=?, current_step=?, bytes_transferred=?, bytes_total=?, speed_bps=?,
+  phase=?, verify_status=?, verify_pct=?, summary=?, error_message=?, logs_text=?, completed_at=?
 WHERE id=?`,
-		j.Status, j.ProgressPct, j.CurrentStep, j.BytesTransferred, j.Summary, j.ErrorMessage, j.LogsText, j.CompletedAt, j.ID,
+		j.Status, j.ProgressPct, j.CurrentStep, j.BytesTransferred, j.BytesTotal, j.SpeedBps,
+		j.Phase, j.VerifyStatus, j.VerifyPct, j.Summary, j.ErrorMessage, j.LogsText, j.CompletedAt, j.ID,
 	)
 	return err
 }
@@ -914,11 +943,13 @@ WHERE id=?`,
 func (s *Store) GetJob(id string) (*Job, error) {
 	row := s.db.QueryRow(`
 SELECT id, job_type, task_id, server_id, server_name, database_name, backup_type, status,
-       progress_pct, current_step, bytes_transferred, summary, error_message, logs_text, started_at, completed_at
+       progress_pct, current_step, bytes_transferred, bytes_total, speed_bps, phase, verify_status, verify_pct,
+       summary, error_message, logs_text, started_at, completed_at
 FROM jobs WHERE id=?`, id)
 	var j Job
 	err := row.Scan(&j.ID, &j.JobType, &j.TaskID, &j.ServerID, &j.ServerName, &j.DatabaseName, &j.BackupType, &j.Status,
-		&j.ProgressPct, &j.CurrentStep, &j.BytesTransferred, &j.Summary, &j.ErrorMessage, &j.LogsText, &j.StartedAt, &j.CompletedAt)
+		&j.ProgressPct, &j.CurrentStep, &j.BytesTransferred, &j.BytesTotal, &j.SpeedBps, &j.Phase, &j.VerifyStatus, &j.VerifyPct,
+		&j.Summary, &j.ErrorMessage, &j.LogsText, &j.StartedAt, &j.CompletedAt)
 	if err != nil {
 		return nil, err
 	}
@@ -931,7 +962,8 @@ func (s *Store) ListJobs(limit int) ([]Job, error) {
 	}
 	rows, err := s.db.Query(`
 SELECT id, job_type, task_id, server_id, server_name, database_name, backup_type, status,
-       progress_pct, current_step, bytes_transferred, summary, error_message, logs_text, started_at, completed_at
+       progress_pct, current_step, bytes_transferred, bytes_total, speed_bps, phase, verify_status, verify_pct,
+       summary, error_message, logs_text, started_at, completed_at
 FROM jobs ORDER BY started_at DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
@@ -941,12 +973,35 @@ FROM jobs ORDER BY started_at DESC LIMIT ?`, limit)
 	for rows.Next() {
 		var j Job
 		if err := rows.Scan(&j.ID, &j.JobType, &j.TaskID, &j.ServerID, &j.ServerName, &j.DatabaseName, &j.BackupType, &j.Status,
-			&j.ProgressPct, &j.CurrentStep, &j.BytesTransferred, &j.Summary, &j.ErrorMessage, &j.LogsText, &j.StartedAt, &j.CompletedAt); err != nil {
+			&j.ProgressPct, &j.CurrentStep, &j.BytesTransferred, &j.BytesTotal, &j.SpeedBps, &j.Phase, &j.VerifyStatus, &j.VerifyPct,
+			&j.Summary, &j.ErrorMessage, &j.LogsText, &j.StartedAt, &j.CompletedAt); err != nil {
 			return nil, err
 		}
 		list = append(list, j)
 	}
 	return list, rows.Err()
+}
+
+// CleanupStaleRunningJobs marks any jobs left in "running" state from a previous crash/upgrade as failed.
+func (s *Store) CleanupStaleRunningJobs() (int64, error) {
+	res, err := s.db.Exec(`
+UPDATE jobs SET status='failed', phase='done', current_step='Interrupted by service restart',
+  summary='Interrupted by service restart / upgrade', error_message='Interrupted by service restart',
+  completed_at=?
+WHERE status='running'`, nowISO())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}
+
+// ClearFinishedJobs removes all completed, warning, and failed jobs while keeping active running jobs.
+func (s *Store) ClearFinishedJobs() (int64, error) {
+	res, err := s.db.Exec(`DELETE FROM jobs WHERE status <> 'running'`)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
 }
 
 // ---------- Settings ----------

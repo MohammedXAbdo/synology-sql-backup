@@ -109,9 +109,12 @@ func TestPowerShellTemplatesSpecialCharsAndLocalTargets(t *testing.T) {
 		t.Fatalf("expected properly escaped password %s in discovery script", wantQuoted)
 	}
 
-	bkp := buildBackupPS(cfg, "BACKUP DATABASE [A] TO DISK = N'C:\\a.bak'", "", "", "RESTORE HEADERONLY", "RESTORE FILELISTONLY", `C:\Windows\Temp\out.json`)
+	bkp := buildBackupPS(cfg, "BACKUP DATABASE [A] TO DISK = N'C:\\a.bak'", "", "RESTORE VERIFYONLY FROM DISK = N'C:\\a.bak' WITH CHECKSUM, STATS = 10;", "RESTORE HEADERONLY", "RESTORE FILELISTONLY", `C:\Windows\Temp\prog.json`, `C:\Windows\Temp\out.json`)
 	if !strings.Contains(bkp, "Open-SynoSqlConnection") {
 		t.Fatal("expected backup script to use Open-SynoSqlConnection")
+	}
+	if !strings.Contains(bkp, "$progressFile") || !strings.Contains(bkp, "add_InfoMessage") || !strings.Contains(bkp, "verify_status") {
+		t.Fatal("expected backup script to include live progressFile, add_InfoMessage, and verify_status tracking")
 	}
 	if !strings.Contains(bkp, "$sqlPass = "+wantQuoted) {
 		t.Fatalf("expected properly escaped password %s in backup script", wantQuoted)

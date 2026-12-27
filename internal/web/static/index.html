@@ -5,23 +5,25 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="color-scheme" content="light dark">
   <title>Active SQL Backup — Synology DSM</title>
-  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230a66c2'/%3E%3Cellipse cx='16' cy='9.5' rx='8' ry='3' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M8 9.5v13c0 1.66 3.58 3 8 3s8-1.34 8-3v-13' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='22.5' cy='22.5' r='5' fill='%2316a34a'/%3E%3Cpath d='M20.2 22.6l1.5 1.5 3.1-3.1' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
-  <meta name="description" content="Agentless backup and Point-in-Time Recovery for Microsoft SQL Server (2016–2025) on Windows Server and VMware ESXi VMs.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230066cc'/%3E%3Cellipse cx='16' cy='9.5' rx='8' ry='3' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M8 9.5v13c0 1.66 3.58 3 8 3s8-1.34 8-3v-13' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='22.5' cy='22.5' r='5' fill='%2310b981'/%3E%3Cpath d='M20.2 22.6l1.5 1.5 3.1-3.1' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
+  <meta name="description" content="Enterprise agentless backup and Point-in-Time Recovery for Microsoft SQL Server (2016–2025) on Windows Server and VMware ESXi VMs.">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="app-shell">
-    <!-- Left / Start Navigation Sidebar -->
+    <!-- Dedicated Enterprise Navigation Rail -->
     <aside class="sidebar" aria-label="Main navigation">
       <div class="brand">
         <div class="brand-icon" aria-hidden="true">
-          <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
-            <rect width="32" height="32" rx="8" fill="currentColor" opacity="0.16"/>
-            <ellipse cx="16" cy="9.5" rx="8" ry="3.2" stroke="currentColor" stroke-width="2"/>
-            <path d="M8 9.5v6.5c0 1.77 3.58 3.2 8 3.2s8-1.43 8-3.2V9.5" stroke="currentColor" stroke-width="2"/>
-            <path d="M8 16v6.5c0 1.77 3.58 3.2 8 3.2 1.85 0 3.55-.25 4.9-.68" stroke="currentColor" stroke-width="2"/>
-            <circle cx="22.5" cy="22.5" r="5" fill="#16a34a"/>
-            <path d="M20.2 22.6l1.5 1.5 3.1-3.1" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+          <svg viewBox="0 0 32 32" width="26" height="26" fill="none">
+            <ellipse cx="16" cy="9" rx="8.5" ry="3.2" stroke="currentColor" stroke-width="2"/>
+            <path d="M7.5 9v6.5c0 1.77 3.8 3.2 8.5 3.2s8.5-1.43 8.5-3.2V9" stroke="currentColor" stroke-width="2"/>
+            <path d="M7.5 15.5V22c0 1.77 3.8 3.2 8.5 3.2 1.85 0 3.55-.25 4.9-.68" stroke="currentColor" stroke-width="2"/>
+            <circle cx="23" cy="22.5" r="5" fill="#10b981"/>
+            <path d="M20.7 22.6l1.5 1.5 3.1-3.1" stroke="#fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
         </div>
         <div class="brand-text">
@@ -31,313 +33,362 @@
       </div>
 
       <nav class="nav-list">
-        <button type="button" class="nav-item active" data-view="overview" aria-current="page">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
-          <span data-i18n="nav_overview">نظرة عامة</span>
-        </button>
-        <button type="button" class="nav-item" data-view="servers">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1"/><circle cx="7" cy="17" r="1"/></svg>
-          <span data-i18n="nav_servers">السيرفرات و ESXi</span>
-        </button>
-        <button type="button" class="nav-item" data-view="tasks">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M12 3v3m0 12v3M3 12h3m12 0h3"/><circle cx="12" cy="12" r="5"/><path d="M12 9.5v2.7l1.8 1.2"/></svg>
-          <span data-i18n="nav_tasks">مهام النسخ الاحتياطي</span>
-        </button>
-        <button type="button" class="nav-item" data-view="recovery">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
-          <span data-i18n="nav_recovery">بوابة الاسترجاع</span>
-        </button>
-        <button type="button" class="nav-item" data-view="activity">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-          <span data-i18n="nav_activity">الأنشطة والسجلات</span>
-          <span id="active-jobs-badge" class="nav-badge" hidden>0</span>
-        </button>
-        <button type="button" class="nav-item" data-view="settings">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-          <span data-i18n="nav_settings">الإعدادات والإشعارات</span>
-        </button>
+        <div class="nav-group">
+          <span class="nav-group-label" data-i18n="nav_grp_monitor">المراقبة</span>
+          <button type="button" class="nav-item active" data-view="overview" aria-current="page">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+            <span data-i18n="nav_overview">نظرة عامة</span>
+          </button>
+          <button type="button" class="nav-item" data-view="activity">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            <span data-i18n="nav_activity">الأنشطة والسجلات</span>
+            <span id="active-jobs-badge" class="nav-badge" hidden>0</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-label" data-i18n="nav_grp_protect">الحماية والاسترجاع</span>
+          <button type="button" class="nav-item" data-view="servers">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg>
+            <span data-i18n="nav_servers">السيرفرات و ESXi</span>
+          </button>
+          <button type="button" class="nav-item" data-view="tasks">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+            <span data-i18n="nav_tasks">مهام النسخ الاحتياطي</span>
+          </button>
+          <button type="button" class="nav-item" data-view="recovery">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>
+            <span data-i18n="nav_recovery">بوابة الاسترجاع</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <span class="nav-group-label" data-i18n="nav_grp_system">الإدارة</span>
+          <button type="button" class="nav-item" data-view="settings">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.85"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.09a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.09a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span data-i18n="nav_settings">الإعدادات والإشعارات</span>
+          </button>
+        </div>
       </nav>
 
-      <div class="sidebar-footer">
-        <div class="pill-row">
-          <button type="button" id="btn-lang" class="btn btn-subtle btn-sm">English</button>
-          <button type="button" id="btn-theme" class="btn btn-subtle btn-sm" data-i18n="theme_toggle">المظهر</button>
+      <!-- Synology NAS Storage Meter Widget -->
+      <div class="sidebar-storage" aria-label="NAS storage capacity">
+        <div class="storage-head">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg>
+          <span data-i18n="nas_storage_title">تخزين Synology NAS</span>
         </div>
+        <div class="storage-path path-mono" id="sb-backup-root" title="">—</div>
+        <progress id="sb-disk-progress" class="progress-bar progress-brand progress-sm" max="100" value="0" aria-label="NAS disk usage"></progress>
+        <div class="storage-foot">
+          <span id="sb-disk-free" class="tabular">—</span>
+          <span id="sb-disk-pct" class="tabular">—</span>
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
         <div class="pkg-meta">
-          <span>DSM 7 SPK</span>
-          <span id="app-version">v1.0.0</span>
+          <span class="pkg-chip">DSM 7 SPK</span>
+          <span id="app-version" class="tabular">v1.1.0-0001</span>
         </div>
       </div>
     </aside>
 
-    <!-- Main Content Area -->
-    <main class="main-area">
+    <!-- Main Workspace Area -->
+    <div class="workspace">
+      <!-- Sticky Glass Command Bar -->
       <header class="topbar">
-        <div>
-          <h1 id="page-title" data-i18n="nav_overview">نظرة عامة</h1>
-          <p id="page-subtitle" class="muted" data-i18n="overview_sub">مركز النسخ الاحتياطي والاسترجاع لقواعد بيانات Microsoft SQL Server</p>
+        <div class="topbar-title">
+          <div class="page-icon" id="page-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+          </div>
+          <div>
+            <h1 id="page-title" data-i18n="nav_overview">نظرة عامة</h1>
+            <p id="page-subtitle" class="muted" data-i18n="overview_sub">مركز النسخ الاحتياطي والاسترجاع لقواعد بيانات Microsoft SQL Server</p>
+          </div>
         </div>
+
         <div class="topbar-actions">
-          <button type="button" id="btn-seed-demo" class="btn btn-secondary" data-i18n="btn_load_demo">تحميل بيئة اختبار</button>
-          <button type="button" id="btn-quick-add-server" class="btn btn-primary" data-i18n="btn_add_server">+ إضافة سيرفر</button>
+          <button type="button" id="global-live-pill" class="live-pill" hidden>
+            <span class="pulse-dot" aria-hidden="true"></span>
+            <span id="global-live-text" class="truncate">—</span>
+            <strong id="global-live-pct" class="tabular">0%</strong>
+          </button>
+
+          <div class="cmd-toggles">
+            <button type="button" id="btn-theme" class="btn btn-ghost btn-sm" title="Theme">
+              <svg id="theme-icon" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32l1.41 1.41M2 12h2m16 0h2M4.93 19.07l1.41-1.41m11.32-11.32l1.41-1.41"/></svg>
+              <span id="theme-label" data-i18n="theme_auto">تلقائي</span>
+            </button>
+            <button type="button" id="btn-lang" class="btn btn-ghost btn-sm">English</button>
+          </div>
+
+          <button type="button" id="btn-seed-demo" class="btn btn-secondary btn-sm" data-i18n="btn_load_demo">تحميل بيئة اختبار</button>
+          <button type="button" id="btn-quick-add-server" class="btn btn-primary btn-sm" data-i18n="btn_add_server">+ إضافة سيرفر</button>
         </div>
       </header>
 
-      <div id="toast-bar" class="toast-bar" role="status" aria-live="polite" hidden></div>
+      <main class="main-area">
+        <div id="toast-bar" class="toast-bar" role="status" aria-live="polite" hidden></div>
 
-      <!-- View: Overview -->
-      <section id="view-overview" class="view active">
-        <div id="overview-empty-banner" class="callout-card" hidden>
-          <div>
-            <h2 data-i18n="empty_welcome_title">ابدأ حماية قواعد بيانات SQL Server</h2>
-            <p data-i18n="empty_welcome_desc">أضف جهاز Windows Server مباشرة عبر الشبكة (SQL + SMB) أو عبر ESXi / vCenter API و VMware Tools، أو قم بتحميل بيئة اختبار تجريبية لتجربة Full/Diff/Log والاسترجاع لأي لحظة زمنية.</p>
-          </div>
-          <div class="btn-group">
-            <button type="button" class="btn btn-primary" id="btn-empty-add-srv" data-i18n="btn_add_server">+ إضافة سيرفر</button>
-            <button type="button" class="btn btn-secondary" id="btn-empty-demo" data-i18n="btn_load_demo">تحميل بيئة اختبار</button>
-          </div>
-        </div>
-
-        <div class="metrics-grid">
-          <article class="metric-card">
-            <span class="metric-label" data-i18n="metric_servers">السيرفرات / VMs</span>
-            <strong class="metric-value" id="m-servers">0</strong>
-            <span class="metric-sub" id="m-tasks-sub">0 مهام نشطة</span>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label" data-i18n="metric_dbs">قواعد البيانات المكتشفة</span>
-            <strong class="metric-value" id="m-dbs">0</strong>
-            <span class="metric-sub" id="m-points-sub">0 نقطة استرجاع</span>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label" data-i18n="metric_storage">المساحة المستخدمة للنسخ</span>
-            <strong class="metric-value" id="m-stored">0 MB</strong>
-            <span class="metric-sub" id="m-ratio-sub">نسبة التوفير: —</span>
-          </article>
-          <article class="metric-card">
-            <span class="metric-label" data-i18n="metric_free">المساحة الحرة على NAS</span>
-            <strong class="metric-value" id="m-disk-free">—</strong>
-            <span class="metric-sub path-mono" id="m-backup-root">—</span>
-          </article>
-        </div>
-
-        <div class="overview-split">
-          <article class="panel-card">
-            <div class="card-head">
-              <h2 data-i18n="chart_7d_title">نتائج المهام (آخر 7 أيام)</h2>
-              <span class="muted" id="ov-running-label"></span>
-            </div>
-            <div id="chart-7d" class="bar-chart" aria-label="7 day backup status chart"></div>
-          </article>
-          <article class="panel-card">
-            <div class="card-head">
-              <h2 data-i18n="sql_versions_title">توزيع إصدارات SQL Server</h2>
-            </div>
-            <div id="version-list" class="version-list"></div>
-          </article>
-        </div>
-
-        <article class="panel-card">
-          <div class="card-head">
-            <h2 data-i18n="recent_activity">آخر العمليات</h2>
-            <button type="button" class="btn btn-subtle btn-sm" data-goto="activity" data-i18n="view_all">عرض الكل</button>
-          </div>
-          <div tabindex="0" role="region" aria-labelledby="recent-jobs-caption" class="table-wrapper">
-            <table>
-              <caption id="recent-jobs-caption" class="sr-only">Recent backup and restore jobs</caption>
-              <thead>
-                <tr>
-                  <th data-i18n="col_type">النوع</th>
-                  <th data-i18n="col_server">السيرفر</th>
-                  <th data-i18n="col_db">قاعدة البيانات</th>
-                  <th data-i18n="col_status">الحالة</th>
-                  <th data-i18n="col_progress">التقدم</th>
-                  <th data-i18n="col_time">الوقت</th>
-                  <th data-i18n="col_actions">إجراءات</th>
-                </tr>
-              </thead>
-              <tbody id="ov-jobs-tbody"></tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <!-- View: Servers & ESXi VMs -->
-      <section id="view-servers" class="view">
-        <div class="toolbar">
-          <p class="muted" data-i18n="servers_desc">اتصال مباشر بدون Agent عبر الشبكة أو عبر VMware ESXi / vCenter API و VMware Tools</p>
-          <button type="button" class="btn btn-primary" id="btn-servers-add" data-i18n="btn_add_server">+ إضافة سيرفر</button>
-        </div>
-        <article class="panel-card">
-          <div tabindex="0" role="region" aria-labelledby="servers-caption" class="table-wrapper">
-            <table>
-              <caption id="servers-caption" class="sr-only">Configured SQL servers and VMs</caption>
-              <thead>
-                <tr>
-                  <th data-i18n="col_name">الاسم</th>
-                  <th data-i18n="col_mode">طريقة الاتصال</th>
-                  <th data-i18n="col_sql_ver">إصدار SQL Server</th>
-                  <th data-i18n="col_dbs">القواعد</th>
-                  <th data-i18n="col_status">الحالة</th>
-                  <th data-i18n="col_actions">إجراءات</th>
-                </tr>
-              </thead>
-              <tbody id="servers-tbody"></tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <!-- View: Backup Tasks -->
-      <section id="view-tasks" class="view">
-        <div class="toolbar">
-          <p class="muted" data-i18n="tasks_desc">جدولة Full و Differential و Transaction Log مع اختيار Checksum و VerifyOnly والضغط والتشفير و Retention</p>
-          <button type="button" class="btn btn-primary" id="btn-add-task" data-i18n="btn_add_task">+ إنشاء مهمة باك اب</button>
-        </div>
-        <article class="panel-card">
-          <div tabindex="0" role="region" aria-labelledby="tasks-caption" class="table-wrapper">
-            <table>
-              <caption id="tasks-caption" class="sr-only">Backup tasks</caption>
-              <thead>
-                <tr>
-                  <th data-i18n="col_task_name">المهمة</th>
-                  <th data-i18n="col_server">السيرفر</th>
-                  <th data-i18n="col_schedule">الجدول (Full / Diff / Log)</th>
-                  <th data-i18n="col_options">الخيارات</th>
-                  <th data-i18n="col_retention">الاحتفاظ</th>
-                  <th data-i18n="col_actions">إجراءات</th>
-                </tr>
-              </thead>
-              <tbody id="tasks-tbody"></tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <!-- View: Recovery Portal -->
-      <section id="view-recovery" class="view">
-        <div class="recovery-layout">
-          <aside class="panel-card recovery-sidebar">
-            <h2 data-i18n="rec_protected_dbs">قواعد البيانات المحمية</h2>
-            <div id="recovery-db-list" class="rec-db-list"></div>
-          </aside>
-          <div class="panel-card recovery-main">
-            <div class="card-head">
+        <!-- View: Overview -->
+        <section id="view-overview" class="view active">
+          <div id="overview-empty-banner" class="callout-card" hidden>
+            <div class="callout-content">
+              <div class="callout-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.85"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+              </div>
               <div>
-                <h2 id="rec-selected-title" data-i18n="rec_select_prompt">اختر قاعدة بيانات لاستعراض نقاط الاسترجاع</h2>
-                <p class="muted" id="rec-window-range"></p>
-              </div>
-              <div class="btn-group">
-                <label class="inline-field">
-                  <span data-i18n="rec_pitr_label">استرجاع لنقطة زمنية (UTC):</span>
-                  <input type="datetime-local" id="rec-pitr-input" step="1">
-                </label>
-                <button type="button" id="btn-pitr-restore" class="btn btn-primary" disabled data-i18n="btn_restore_pitr">استرجاع PITR</button>
+                <h2 data-i18n="empty_welcome_title">ابدأ حماية قواعد بيانات SQL Server</h2>
+                <p data-i18n="empty_welcome_desc">أضف جهاز Windows Server مباشرة عبر الشبكة (SQL + SMB) أو عبر ESXi / vCenter API و VMware Tools، أو قم بتحميل بيئة اختبار تجريبية لتجربة Full/Diff/Log والاسترجاع لأي لحظة زمنية.</p>
               </div>
             </div>
-            <div id="rec-timeline-strip" class="timeline-strip" aria-label="Backup chain timeline"></div>
-            <div tabindex="0" role="region" aria-labelledby="rec-table-caption" class="table-wrapper">
+            <div class="btn-group">
+              <button type="button" class="btn btn-primary" id="btn-empty-add-srv" data-i18n="btn_add_server">+ إضافة سيرفر</button>
+              <button type="button" class="btn btn-secondary" id="btn-empty-demo" data-i18n="btn_load_demo">تحميل بيئة اختبار</button>
+            </div>
+          </div>
+
+          <div class="metrics-grid">
+            <article class="metric-card">
+              <div class="metric-top">
+                <span class="metric-label" data-i18n="metric_servers">السيرفرات / VMs</span>
+                <span class="metric-icon tone-brand" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="4" width="18" height="6" rx="1.5"/><rect x="3" y="14" width="18" height="6" rx="1.5"/><circle cx="7" cy="7" r="1" fill="currentColor"/><circle cx="7" cy="17" r="1" fill="currentColor"/></svg></span>
+              </div>
+              <strong class="metric-value tabular" id="m-servers">0</strong>
+              <span class="metric-sub" id="m-tasks-sub">0 مهام نشطة</span>
+            </article>
+
+            <article class="metric-card">
+              <div class="metric-top">
+                <span class="metric-label" data-i18n="metric_dbs">قواعد البيانات المحمية</span>
+                <span class="metric-icon tone-ok" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"/><path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"/></svg></span>
+              </div>
+              <strong class="metric-value tabular" id="m-dbs">0</strong>
+              <span class="metric-sub" id="m-points-sub">0 نقطة استرجاع</span>
+            </article>
+
+            <article class="metric-card">
+              <div class="metric-top">
+                <span class="metric-label" data-i18n="metric_storage">المساحة المستخدمة للنسخ</span>
+                <span class="metric-icon tone-info" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg></span>
+              </div>
+              <strong class="metric-value tabular" id="m-stored">0 B</strong>
+              <progress id="m-savings-bar" class="progress-bar progress-ok progress-sm" max="100" value="0" aria-label="Compression savings"></progress>
+              <span class="metric-sub" id="m-ratio-sub">—</span>
+            </article>
+
+            <article class="metric-card">
+              <div class="metric-top">
+                <span class="metric-label" data-i18n="metric_free">المساحة الحرة على NAS</span>
+                <span class="metric-icon tone-warn" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="7" cy="12" r="1.5"/><path d="M11 12h7"/></svg></span>
+              </div>
+              <strong class="metric-value tabular" id="m-disk-free">—</strong>
+              <progress id="m-disk-bar" class="progress-bar progress-brand progress-sm" max="100" value="0" aria-label="NAS disk capacity used"></progress>
+              <span class="metric-sub path-mono truncate" id="m-backup-root">—</span>
+            </article>
+          </div>
+
+          <div class="overview-split">
+            <article class="panel-card">
+              <div class="card-head">
+                <div>
+                  <h2 data-i18n="chart_7d_title">نتائج المهام (آخر 7 أيام)</h2>
+                  <p class="muted" id="ov-running-label"></p>
+                </div>
+                <div class="chart-legend">
+                  <span><i class="legend-dot ok"></i><span data-i18n="legend_ok">ناجحة</span></span>
+                  <span><i class="legend-dot err"></i><span data-i18n="legend_fail">فاشلة</span></span>
+                </div>
+              </div>
+              <div id="chart-7d" class="bar-chart" aria-label="7 day backup status chart"></div>
+            </article>
+
+            <article class="panel-card">
+              <div class="card-head">
+                <h2 data-i18n="sql_versions_title">توزيع إصدارات SQL Server</h2>
+                <span class="badge badge-neutral">2016–2025</span>
+              </div>
+              <div id="version-list" class="version-list"></div>
+            </article>
+          </div>
+
+          <article class="panel-card">
+            <div class="card-head">
+              <h2 data-i18n="recent_activity">آخر العمليات</h2>
+              <button type="button" class="btn btn-secondary btn-sm" data-goto="activity" data-i18n="view_all">عرض الكل</button>
+            </div>
+            <div tabindex="0" role="region" aria-labelledby="recent-jobs-caption" class="table-wrapper">
               <table>
-                <caption id="rec-table-caption" class="sr-only">Restore points</caption>
+                <caption id="recent-jobs-caption" class="sr-only">Recent backup and restore jobs</caption>
                 <thead>
                   <tr>
-                    <th data-i18n="col_bkp_type">النوع</th>
-                    <th data-i18n="col_time">وقت الإكمال</th>
-                    <th data-i18n="col_size">الحجم</th>
-                    <th data-i18n="col_protection">الضغط / التشفير / الفحص</th>
-                    <th data-i18n="col_lsn">LSN</th>
+                    <th data-i18n="col_type">النوع</th>
+                    <th data-i18n="col_server">السيرفر</th>
+                    <th data-i18n="col_db">قاعدة البيانات</th>
+                    <th data-i18n="col_status">الحالة</th>
+                    <th data-i18n="col_progress">التقدم</th>
+                    <th data-i18n="col_verify">التحقق</th>
+                    <th data-i18n="col_time">الوقت</th>
                     <th data-i18n="col_actions">إجراءات</th>
                   </tr>
                 </thead>
-                <tbody id="rec-points-tbody"></tbody>
+                <tbody id="ov-jobs-tbody"></tbody>
               </table>
             </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- View: Activity & Logs -->
-      <section id="view-activity" class="view">
-        <div class="toolbar">
-          <p class="muted" data-i18n="activity_desc">متابعة العمليات الجارية والسجل الكامل لجميع مهام النسخ الاحتياطي والاسترجاع</p>
-          <button type="button" id="btn-refresh-jobs" class="btn btn-secondary" data-i18n="btn_refresh">تحديث</button>
-        </div>
-        <article class="panel-card">
-          <div tabindex="0" role="region" aria-labelledby="jobs-caption" class="table-wrapper">
-            <table>
-              <caption id="jobs-caption" class="sr-only">Job history and logs</caption>
-              <thead>
-                <tr>
-                  <th data-i18n="col_type">النوع</th>
-                  <th data-i18n="col_server">السيرفر</th>
-                  <th data-i18n="col_db">قاعدة البيانات</th>
-                  <th data-i18n="col_status">الحالة</th>
-                  <th data-i18n="col_progress">التقدم</th>
-                  <th data-i18n="col_summary">الملخص</th>
-                  <th data-i18n="col_time">البداية</th>
-                  <th data-i18n="col_actions">السجل</th>
-                </tr>
-              </thead>
-              <tbody id="jobs-tbody"></tbody>
-            </table>
-          </div>
-        </article>
-      </section>
-
-      <!-- View: Settings -->
-      <section id="view-settings" class="view">
-        <form id="settings-form" class="settings-grid">
-          <article class="panel-card">
-            <h2 data-i18n="set_storage_title">التخزين العام واللغة</h2>
-            <label class="field">
-              <span data-i18n="set_backup_root">مسار حفظ النسخ الاحتياطية على Synology</span>
-              <input type="text" id="set-backup-root" dir="ltr" placeholder="/volume1/SQLBackups">
-            </label>
-            <label class="field">
-              <span data-i18n="set_lang">اللغة الافتراضية</span>
-              <select id="set-lang">
-                <option value="ar">العربية (RTL)</option>
-                <option value="en">English (LTR)</option>
-              </select>
-            </label>
           </article>
+        </section>
 
-          <article class="panel-card">
-            <h2 data-i18n="set_smtp_title">إشعارات البريد الإلكتروني (SMTP)</h2>
-            <label class="check-row"><input type="checkbox" id="smtp-enabled"><span data-i18n="enabled">تفعيل</span></label>
-            <div class="form-row-2">
-              <label class="field"><span>SMTP Host</span><input type="text" id="smtp-host" dir="ltr" placeholder="smtp.gmail.com"></label>
-              <label class="field"><span>Port</span><input type="number" id="smtp-port" value="587"></label>
-            </div>
-            <div class="form-row-2">
-              <label class="field"><span data-i18n="username">اسم المستخدم</span><input type="text" id="smtp-user" dir="ltr"></label>
-              <label class="field"><span data-i18n="password">كلمة المرور</span><input type="password" id="smtp-pass" dir="ltr" placeholder="••••••••"></label>
-            </div>
-            <div class="form-row-2">
-              <label class="field"><span>From</span><input type="email" id="smtp-from" dir="ltr"></label>
-              <label class="field"><span>To</span><input type="text" id="smtp-to" dir="ltr" placeholder="dba@company.com"></label>
-            </div>
-          </article>
+        <!-- View: Servers & ESXi VMs (Enterprise Appliance Cards) -->
+        <section id="view-servers" class="view">
+          <div id="servers-grid" class="card-grid-2"></div>
+        </section>
 
-          <article class="panel-card">
-            <h2 data-i18n="set_tg_title">إشعارات Telegram و Webhook</h2>
-            <label class="check-row"><input type="checkbox" id="tg-enabled"><span data-i18n="set_tg_enable">تفعيل Telegram Bot</span></label>
-            <div class="form-row-2">
-              <label class="field"><span>Bot Token</span><input type="password" id="tg-token" dir="ltr" placeholder="••••••••"></label>
-              <label class="field"><span>Chat ID</span><input type="text" id="tg-chat" dir="ltr"></label>
-            </div>
-            <hr class="sep">
-            <label class="check-row"><input type="checkbox" id="wh-enabled"><span data-i18n="set_wh_enable">تفعيل Webhook (JSON POST)</span></label>
-            <label class="field"><span>Webhook URL</span><input type="url" id="wh-url" dir="ltr" placeholder="https://hooks.example.com/sqlbackup"></label>
-          </article>
-
-          <div class="settings-actions">
-            <button type="button" id="btn-test-notify" class="btn btn-secondary" data-i18n="btn_test_notify">إرسال إشعار تجريبي</button>
-            <button type="submit" class="btn btn-primary" data-i18n="btn_save_settings">حفظ الإعدادات</button>
+        <!-- View: Backup Tasks (Protection Policy Cards) -->
+        <section id="view-tasks" class="view">
+          <div class="toolbar">
+            <span></span>
+            <button type="button" class="btn btn-primary" id="btn-add-task" data-i18n="btn_add_task">+ إنشاء مهمة باك اب</button>
           </div>
-        </form>
-      </section>
-    </main>
+          <div id="tasks-grid" class="card-grid-2"></div>
+        </section>
+
+        <!-- View: Recovery Portal -->
+        <section id="view-recovery" class="view">
+          <div class="recovery-layout">
+            <aside class="panel-card recovery-sidebar">
+              <div class="card-head tight">
+                <h2 data-i18n="rec_protected_dbs">قواعد البيانات المحمية</h2>
+              </div>
+              <input type="search" id="rec-search-input" class="search-input" placeholder="بحث باسم القاعدة أو السيرفر..." aria-label="Search protected databases">
+              <div id="recovery-db-list" class="rec-db-list"></div>
+            </aside>
+            <div class="panel-card recovery-main">
+              <div class="card-head">
+                <div>
+                  <h2 id="rec-selected-title" data-i18n="rec_select_prompt">اختر قاعدة بيانات لاستعراض نقاط الاسترجاع</h2>
+                  <p class="muted tabular" id="rec-window-range"></p>
+                </div>
+                <div class="btn-group">
+                  <label class="inline-field">
+                    <span data-i18n="rec_pitr_label">استرجاع لنقطة زمنية (UTC):</span>
+                    <input type="datetime-local" id="rec-pitr-input" step="1">
+                  </label>
+                  <button type="button" id="btn-pitr-restore" class="btn btn-primary btn-sm" disabled data-i18n="btn_restore_pitr">استرجاع PITR</button>
+                </div>
+              </div>
+              <div id="rec-timeline-strip" class="timeline-strip" aria-label="Backup chain timeline"></div>
+              <div tabindex="0" role="region" aria-labelledby="rec-table-caption" class="table-wrapper">
+                <table>
+                  <caption id="rec-table-caption" class="sr-only">Restore points</caption>
+                  <thead>
+                    <tr>
+                      <th data-i18n="col_bkp_type">النوع</th>
+                      <th data-i18n="col_time">وقت الإكمال</th>
+                      <th data-i18n="col_size">الحجم</th>
+                      <th data-i18n="col_protection">الضغط / التشفير / الفحص</th>
+                      <th data-i18n="col_lsn">LSN</th>
+                      <th data-i18n="col_actions">إجراءات</th>
+                    </tr>
+                  </thead>
+                  <tbody id="rec-points-tbody"></tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- View: Activity & Logs -->
+        <section id="view-activity" class="view">
+          <div class="toolbar">
+            <div class="filter-pills" role="tablist" aria-label="Filter jobs by status">
+              <button type="button" class="filter-pill active" data-job-filter="all" data-i18n="filter_all">الكل</button>
+              <button type="button" class="filter-pill" data-job-filter="running" data-i18n="filter_running">قيد التنفيذ</button>
+              <button type="button" class="filter-pill" data-job-filter="completed" data-i18n="filter_completed">مكتملة</button>
+              <button type="button" class="filter-pill" data-job-filter="issues" data-i18n="filter_issues">فشل / تحذير</button>
+            </div>
+            <div class="btn-group">
+              <button type="button" id="btn-clear-jobs" class="btn btn-secondary btn-sm" data-i18n="btn_clear_jobs">مسح السجلات المنتهية</button>
+              <button type="button" id="btn-refresh-jobs" class="btn btn-secondary btn-sm" data-i18n="btn_refresh">تحديث</button>
+            </div>
+          </div>
+          <article class="panel-card">
+            <div tabindex="0" role="region" aria-labelledby="jobs-caption" class="table-wrapper">
+              <table>
+                <caption id="jobs-caption" class="sr-only">Job history and logs</caption>
+                <thead>
+                  <tr>
+                    <th data-i18n="col_type">النوع</th>
+                    <th data-i18n="col_server">السيرفر</th>
+                    <th data-i18n="col_db">قاعدة البيانات</th>
+                    <th data-i18n="col_status">الحالة</th>
+                    <th data-i18n="col_progress">التقدم</th>
+                    <th data-i18n="col_verify">التحقق</th>
+                    <th data-i18n="col_summary">الملخص / السرعة</th>
+                    <th data-i18n="col_time">البداية</th>
+                    <th data-i18n="col_actions">إجراءات</th>
+                  </tr>
+                </thead>
+                <tbody id="jobs-tbody"></tbody>
+              </table>
+            </div>
+          </article>
+        </section>
+
+        <!-- View: Settings -->
+        <section id="view-settings" class="view">
+          <form id="settings-form" class="settings-grid">
+            <article class="panel-card">
+              <h2 data-i18n="set_storage_title">التخزين العام واللغة</h2>
+              <label class="field">
+                <span data-i18n="set_backup_root">مسار حفظ النسخ الاحتياطية على Synology</span>
+                <input type="text" id="set-backup-root" dir="ltr" placeholder="/volume1/SQLBackups">
+              </label>
+              <label class="field">
+                <span data-i18n="set_lang">اللغة الافتراضية</span>
+                <select id="set-lang">
+                  <option value="ar">العربية (RTL)</option>
+                  <option value="en">English (LTR)</option>
+                </select>
+              </label>
+            </article>
+
+            <article class="panel-card">
+              <h2 data-i18n="set_smtp_title">إشعارات البريد الإلكتروني (SMTP)</h2>
+              <label class="check-row"><input type="checkbox" id="smtp-enabled"><span data-i18n="enabled">تفعيل</span></label>
+              <div class="form-row-2">
+                <label class="field"><span>SMTP Host</span><input type="text" id="smtp-host" dir="ltr" placeholder="smtp.gmail.com"></label>
+                <label class="field"><span>Port</span><input type="number" id="smtp-port" value="587"></label>
+              </div>
+              <div class="form-row-2">
+                <label class="field"><span data-i18n="username">اسم المستخدم</span><input type="text" id="smtp-user" dir="ltr"></label>
+                <label class="field"><span data-i18n="password">كلمة المرور</span><input type="password" id="smtp-pass" dir="ltr"></label>
+              </div>
+              <div class="form-row-2">
+                <label class="field"><span>From</span><input type="email" id="smtp-from" dir="ltr"></label>
+                <label class="field"><span>To</span><input type="email" id="smtp-to" dir="ltr"></label>
+              </div>
+            </article>
+
+            <article class="panel-card">
+              <h2 data-i18n="set_tg_title">إشعارات Telegram و Webhook</h2>
+              <label class="check-row"><input type="checkbox" id="tg-enabled"><span data-i18n="set_tg_enable">تفعيل Telegram Bot</span></label>
+              <div class="form-row-2">
+                <label class="field"><span>Bot Token</span><input type="password" id="tg-token" dir="ltr"></label>
+                <label class="field"><span>Chat ID</span><input type="text" id="tg-chat" dir="ltr"></label>
+              </div>
+              <hr class="sep">
+              <label class="check-row"><input type="checkbox" id="wh-enabled"><span data-i18n="set_wh_enable">تفعيل Webhook (JSON POST)</span></label>
+              <label class="field"><span>Webhook URL</span><input type="url" id="wh-url" dir="ltr" placeholder="https://hooks.example.com/sqlbackup"></label>
+            </article>
+
+            <div class="settings-actions">
+              <button type="button" id="btn-test-notify" class="btn btn-secondary" data-i18n="btn_test_notify">إرسال إشعار تجريبي</button>
+              <button type="submit" class="btn btn-primary" data-i18n="btn_save_settings">حفظ الإعدادات</button>
+            </div>
+          </form>
+        </section>
+      </main>
+    </div>
   </div>
 
   <!-- Native Modal: Add / Edit Server (Direct Network OR ESXi Guest Ops) -->
@@ -447,6 +498,7 @@
           </div>
         </div>
 
+        <p id="srv-edit-pass-hint" class="muted" hidden data-i18n="srv_edit_pass_hint">اترك حقول كلمات المرور فارغة للاحتفاظ بكلمات المرور المحفوظة حالياً.</p>
         <div id="srv-test-result" class="alert-box" hidden></div>
 
         <div class="dialog-foot">
@@ -540,6 +592,7 @@
             <label class="check-row"><input type="checkbox" id="tsk-notify-fail" checked><span data-i18n="tsk_notify_fail">إشعار عند الفشل</span></label>
             <label class="check-row"><input type="checkbox" id="tsk-notify-succ"><span data-i18n="tsk_notify_succ">إشعار عند النجاح</span></label>
           </div>
+          <p class="muted field-note" data-i18n="tsk_copyonly_note">ملاحظة: عند تشغيل أول نسخة أساسية لسلسلة Differential/Log يتم تنفيذها تلقائياً بدون COPY_ONLY لتأسيس LSN صالح.</p>
 
           <div class="enc-box">
             <label class="check-row"><input type="checkbox" id="tsk-enc-en"><span data-i18n="tsk_enc_label">تشفير النسخ الاحتياطية بـ AES-256-GCM</span></label>
@@ -602,7 +655,7 @@
         <div id="rst-compat-alert" class="alert-box" hidden></div>
 
         <div class="sub-panel">
-          <div class="card-head">
+          <div class="card-head tight">
             <h3 data-i18n="rst_plan_title">2. سلسلة الاسترجاع ومسارات الملفات (WITH MOVE)</h3>
             <button type="button" id="btn-refresh-plan" class="btn btn-secondary btn-sm" data-i18n="btn_preview_plan">تحديث المعاينة</button>
           </div>
@@ -625,25 +678,93 @@
     </div>
   </dialog>
 
-  <!-- Native Modal: Live Job Log Viewer -->
+  <!-- Native Modal: Enterprise Live Job Pipeline, Verification Bar & Structured Log Viewer -->
   <dialog id="dlg-job" aria-labelledby="dlg-job-title" closedby="any">
     <div class="dialog-inner dialog-lg">
       <div class="dialog-head">
-        <h1 id="dlg-job-title" data-i18n="dlg_job_title">تفاصيل العملية والسجل المباشر</h1>
+        <div class="job-head-title">
+          <span id="job-status-badge" class="badge">running</span>
+          <h1 id="dlg-job-title" data-i18n="dlg_job_title">تفاصيل العملية والتحقق المباشر</h1>
+        </div>
         <button type="button" class="btn-icon" command="close" commandfor="dlg-job" aria-label="Close">×</button>
       </div>
       <div class="dialog-body">
-        <div class="job-meta-bar">
-          <span id="job-status-badge" class="badge"></span>
-          <span id="job-step-text" class="muted"></span>
-          <strong id="job-pct-text">0%</strong>
+        <!-- 4-Stage Visual Pipeline Stepper -->
+        <div class="pipeline-stepper" id="job-pipeline" role="list" aria-label="Backup execution stages">
+          <div class="pipe-step" data-stage="connect" role="listitem">
+            <span class="pipe-node">1</span>
+            <span class="pipe-label" data-i18n="stage_connect">التهيئة والاتصال</span>
+          </div>
+          <div class="pipe-step" data-stage="sql_backup" role="listitem">
+            <span class="pipe-node">2</span>
+            <span class="pipe-label" data-i18n="stage_backup">نسخ SQL Server</span>
+          </div>
+          <div class="pipe-step" data-stage="verify" role="listitem">
+            <span class="pipe-node">3</span>
+            <span class="pipe-label" data-i18n="stage_verify">التحقق VERIFYONLY</span>
+          </div>
+          <div class="pipe-step" data-stage="transfer" role="listitem">
+            <span class="pipe-node">4</span>
+            <span class="pipe-label" data-i18n="stage_transfer">النقل والتشفير لـ NAS</span>
+          </div>
         </div>
-        <progress id="job-progress-bar" max="100" value="0">0%</progress>
-        <pre id="job-logs-pre" class="log-console" dir="ltr"></pre>
+
+        <!-- Dual Progress Panels: Overall Backup + Dedicated Integrity Verification Bar -->
+        <div class="job-panels">
+          <div class="progress-panel">
+            <div class="progress-panel-head">
+              <div>
+                <strong data-i18n="job_overall_title">تقدّم عملية النسخ الاحتياطي</strong>
+                <div class="muted" id="job-step-text">—</div>
+              </div>
+              <strong class="pct-hero tabular" id="job-pct-text">0%</strong>
+            </div>
+            <progress id="job-progress-bar" class="progress-bar progress-brand progress-lg" max="100" value="0" aria-label="Backup overall progress"></progress>
+            <div class="job-telemetry tabular">
+              <span id="job-db-label">—</span>
+              <span id="job-bytes-label">0 B</span>
+              <span id="job-speed-label">—</span>
+              <span id="job-elapsed-label">00:00</span>
+            </div>
+          </div>
+
+          <div class="progress-panel verify-panel" id="job-verify-panel">
+            <div class="progress-panel-head">
+              <div class="verify-title-wrap">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></svg>
+                <div>
+                  <strong data-i18n="job_verify_title">شريط التحقق من سلامة الباك اب (RESTORE VERIFYONLY)</strong>
+                  <div class="muted" id="job-verify-desc" data-i18n="verify_pending_desc">في انتظار اكتمال النسخ لبدء فحص سلامة الصفحات و CHECKSUM</div>
+                </div>
+              </div>
+              <span id="job-verify-badge" class="badge badge-neutral">pending</span>
+            </div>
+            <progress id="job-verify-bar" class="progress-bar progress-verify progress-md" max="100" value="0" aria-label="Backup verification progress"></progress>
+            <div class="job-telemetry tabular">
+              <span id="job-verify-pct-text">0%</span>
+              <span data-i18n="job_verify_note">يتحقق من قابلية القراءة و CHECKSUM قبل الاعتماد</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Structured Live Log Console -->
+        <div class="log-panel">
+          <div class="log-head">
+            <div class="log-title">
+              <span class="live-dot" id="job-log-dot" aria-hidden="true"></span>
+              <span data-i18n="job_log_title">السجل المباشر (بالتوقيت المحلي)</span>
+            </div>
+            <button type="button" id="btn-copy-logs" class="btn btn-ghost btn-sm" data-i18n="btn_copy_logs">نسخ السجل</button>
+          </div>
+          <div id="job-logs-list" class="log-console" dir="ltr" role="log" aria-live="polite"></div>
+        </div>
       </div>
       <div class="dialog-foot">
-        <span class="muted" id="job-error-text"></span>
-        <button type="button" class="btn btn-primary" command="close" commandfor="dlg-job" data-i18n="btn_close">إغلاق</button>
+        <span class="muted truncate" id="job-error-text"></span>
+        <div class="btn-group">
+          <button type="button" id="btn-cancel-job" class="btn btn-danger" hidden data-i18n="btn_cancel_job">إيقاف العملية</button>
+          <button type="button" class="btn btn-primary" command="close" commandfor="dlg-job" data-i18n="btn_close">إغلاق</button>
+        </div>
       </div>
     </div>
   </dialog>

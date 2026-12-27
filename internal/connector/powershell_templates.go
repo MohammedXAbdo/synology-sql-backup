@@ -167,20 +167,81 @@ ORDER BY is_system ASC, d.name ASC;
 }
 
 // buildBackupPS generates the PowerShell script that executes BACKUP, optional VERIFYONLY,
-// HEADERONLY, and FILELISTONLY inside the Windows guest VM and writes metadata JSON.
-func buildBackupPS(cfg psSQLConnConfig, backupSQL, fallbackBackupSQL, verifySQL, headerSQL, fileListSQL, outJSON string) string {
+// HEADERONLY, and FILELISTONLY inside the Windows guest VM, streaming live progress/logs to progressJSON.
+func buildBackupPS(cfg psSQLConnConfig, backupSQL, fallbackBackupSQL, verifySQL, headerSQL, fileListSQL, progressJSON, outJSON string) string {
 	return fmt.Sprintf(`$ErrorActionPreference = 'Stop'
 $outFile = %s
+$progressFile = %s
 $backupSQL = %s
 $fallbackSQL = %s
 $verifySQL = %s
 $headerSQL = %s
 $fileListSQL = %s
 %s
+$script:synoLogs = @()
+$script:curPhase = 'sql_backup'
+$script:sqlPct = 0
+$script:verifyStatus = if ($verifySQL -ne '') { 'pending' } else { 'skipped' }
+$script:verifyPct = if ($verifySQL -ne '') { 0 } else { 100 }
+$script:curStep = 'Starting SQL Server backup'
+
+function Write-SynoProgress {
+  if ($progressFile -eq '') { return }
+  try {
+    $payload = @{
+      phase = $script:curPhase
+      sql_pct = $script:sqlPct
+      verify_status = $script:verifyStatus
+      verify_pct = $script:verifyPct
+      step = $script:curStep
+      logs = $script:synoLogs
+    } | ConvertTo-Json -Depth 4 -Compress
+    [System.IO.File]::WriteAllText($progressFile, $payload, [System.Text.Encoding]::UTF8)
+  } catch {}
+}
+
+function Add-SynoLog($level, $msg) {
+  $ts = (Get-Date).ToUniversalTime().ToString('o')
+  $script:synoLogs += @{ ts = $ts; level = $level; msg = [string]$msg }
+  if ($script:synoLogs.Count -gt 120) {
+    $script:synoLogs = $script:synoLogs[($script:synoLogs.Count - 120)..($script:synoLogs.Count - 1)]
+  }
+  Write-SynoProgress
+}
+
 $conn = $null
 try {
+  $script:curPhase = 'connect'
+  $script:curStep = 'Connecting to SQL Server inside VM'
+  Add-SynoLog 'INIT' 'Connecting to SQL Server inside VM...'
   $conn = Open-SynoSqlConnection
+  $conn.FireInfoMessageEventOnUserErrors = $false
+  $conn.add_InfoMessage({
+    param($sender, $eventArgs)
+    foreach ($e in $eventArgs.Errors) {
+      $m = [string]$e.Message
+      if ($m -match '(\d+)\s+percent') {
+        $pct = [int]$matches[1]
+        if ($script:curPhase -eq 'sql_backup') {
+          $script:sqlPct = $pct
+          $script:curStep = "SQL Server BACKUP: $pct%%"
+          Write-SynoProgress
+        } elseif ($script:curPhase -eq 'verify') {
+          $script:verifyPct = $pct
+          $script:curStep = "RESTORE VERIFYONLY: $pct%%"
+          Write-SynoProgress
+        }
+      } elseif ($m -match 'processed|valid|successfully') {
+        Add-SynoLog $(if ($script:curPhase -eq 'verify') { 'VERIFY' } else { 'SQL' }) $m
+      }
+    }
+  })
+
   $usedFallback = $false
+  $script:curPhase = 'sql_backup'
+  $script:sqlPct = 5
+  $script:curStep = 'Executing SQL Server BACKUP'
+  Add-SynoLog 'SQL' 'Running SQL Server BACKUP command...'
   $cmd = $conn.CreateCommand()
   $cmd.CommandTimeout = 0
   $cmd.CommandText = $backupSQL
@@ -189,22 +250,40 @@ try {
   } catch {
     if ($fallbackSQL -ne '' -and $_.Exception.Message -match 'ZSTD|ALGORITHM') {
       $usedFallback = $true
+      Add-SynoLog 'WARN' 'ZSTD algorithm not accepted on this build; falling back to native COMPRESSION'
       $cmd.CommandText = $fallbackSQL
       [void]$cmd.ExecuteNonQuery()
     } else {
       throw
     }
   }
+  $script:sqlPct = 100
+  Add-SynoLog 'OK' 'SQL Server BACKUP finished on guest staging disk'
 
   $verified = $false
   if ($verifySQL -ne '') {
+    $script:curPhase = 'verify'
+    $script:verifyStatus = 'running'
+    $script:verifyPct = 5
+    $script:curStep = 'Running RESTORE VERIFYONLY integrity check'
+    Add-SynoLog 'VERIFY' 'Starting RESTORE VERIFYONLY integrity check...'
     $vcmd = $conn.CreateCommand()
     $vcmd.CommandTimeout = 0
     $vcmd.CommandText = $verifySQL
     [void]$vcmd.ExecuteNonQuery()
     $verified = $true
+    $script:verifyStatus = 'passed'
+    $script:verifyPct = 100
+    Add-SynoLog 'OK' 'RESTORE VERIFYONLY passed — backup set is valid'
+  } else {
+    $script:verifyStatus = 'skipped'
+    $script:verifyPct = 100
+    Add-SynoLog 'VERIFY' 'RESTORE VERIFYONLY skipped by task policy'
   }
 
+  $script:curPhase = 'metadata'
+  $script:curStep = 'Reading backup header & LSN metadata'
+  Write-SynoProgress
   $hcmd = $conn.CreateCommand()
   $hcmd.CommandTimeout = 300
   $hcmd.CommandText = $headerSQL
@@ -240,12 +319,16 @@ try {
 
   @{ used_fallback = $usedFallback; verified = $verified; header = $header; files = $files } | ConvertTo-Json -Depth 6 | Set-Content -Path $outFile -Encoding UTF8
 } catch {
+  if ($script:curPhase -eq 'verify') {
+    $script:verifyStatus = 'failed'
+  }
+  Add-SynoLog 'ERROR' $_.Exception.Message
   @{ error = $_.Exception.Message } | ConvertTo-Json -Depth 4 | Set-Content -Path $outFile -Encoding UTF8
   exit 1
 } finally {
   if ($null -ne $conn) { $conn.Close() }
 }
-`, psQuote(outJSON), psQuote(backupSQL), psQuote(fallbackBackupSQL), psQuote(verifySQL), psQuote(headerSQL), psQuote(fileListSQL), psSQLHelper(cfg))
+`, psQuote(outJSON), psQuote(progressJSON), psQuote(backupSQL), psQuote(fallbackBackupSQL), psQuote(verifySQL), psQuote(headerSQL), psQuote(fileListSQL), psSQLHelper(cfg))
 }
 
 // buildRestorePS executes a list of ordered T-SQL restore statements inside the Windows guest VM.

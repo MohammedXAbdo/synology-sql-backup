@@ -145,9 +145,9 @@ func BuildBackupSQL(opts BackupCommandOptions) string {
 // BuildVerifyOnlySQL builds RESTORE VERIFYONLY to validate backup readability and checksums.
 func BuildVerifyOnlySQL(diskPath string, checksum bool) string {
 	if checksum {
-		return fmt.Sprintf("RESTORE VERIFYONLY FROM DISK = %s WITH CHECKSUM;", QuoteNVarchar(diskPath))
+		return fmt.Sprintf("RESTORE VERIFYONLY FROM DISK = %s WITH CHECKSUM, STATS = 10;", QuoteNVarchar(diskPath))
 	}
-	return fmt.Sprintf("RESTORE VERIFYONLY FROM DISK = %s;", QuoteNVarchar(diskPath))
+	return fmt.Sprintf("RESTORE VERIFYONLY FROM DISK = %s WITH STATS = 10;", QuoteNVarchar(diskPath))
 }
 
 // BuildFileListOnlySQL builds RESTORE FILELISTONLY for extracting logical/physical file layout.

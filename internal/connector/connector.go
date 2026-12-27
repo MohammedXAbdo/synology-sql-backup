@@ -40,6 +40,18 @@ type DiscoveryResult struct {
 	SMBWarning      string                `json:"smb_warning,omitempty"`
 }
 
+// JobProgress carries structured stage, verification, and byte-throughput progress updates.
+type JobProgress struct {
+	Pct          int
+	Phase        string // queued | connect | sql_backup | verify | transfer | finalize | done
+	Step         string
+	VerifyStatus string // pending | running | passed | skipped | failed
+	VerifyPct    int
+	BytesDone    int64
+	BytesTotal   int64
+	SpeedBps     int64
+}
+
 // BackupRequest specifies all parameters for one database backup run.
 type BackupRequest struct {
 	DatabaseName    string
@@ -52,7 +64,25 @@ type BackupRequest struct {
 	Passphrase      string
 	DestFilePath    string // Local Synology destination file path
 	Logf            func(format string, args ...any)
+	LogStage        func(level, format string, args ...any)
 	Progressf       func(pct int, step string, bytesDone int64)
+	ReportProgress  func(JobProgress)
+}
+
+func (r BackupRequest) log(level, format string, args ...any) {
+	if r.LogStage != nil {
+		r.LogStage(level, format, args...)
+	} else if r.Logf != nil {
+		r.Logf(format, args...)
+	}
+}
+
+func (r BackupRequest) progress(p JobProgress) {
+	if r.ReportProgress != nil {
+		r.ReportProgress(p)
+	} else if r.Progressf != nil {
+		r.Progressf(p.Pct, p.Step, p.BytesDone)
+	}
 }
 
 // BackupResult holds backup metadata captured after streaming and verification.
@@ -83,15 +113,33 @@ type RestoreFileSource struct {
 
 // RestoreRequest specifies all parameters for executing a database restore chain.
 type RestoreRequest struct {
-	TargetDB      string
-	Overwrite     bool
-	SingleUser    bool
-	TailLogBackup bool
-	FileMoves     []sqlengine.FileMove
-	StopAt        *time.Time
-	Chain         []RestoreFileSource
-	Logf          func(format string, args ...any)
-	Progressf     func(pct int, step string, bytesDone int64)
+	TargetDB       string
+	Overwrite      bool
+	SingleUser     bool
+	TailLogBackup  bool
+	FileMoves      []sqlengine.FileMove
+	StopAt         *time.Time
+	Chain          []RestoreFileSource
+	Logf           func(format string, args ...any)
+	LogStage       func(level, format string, args ...any)
+	Progressf      func(pct int, step string, bytesDone int64)
+	ReportProgress func(JobProgress)
+}
+
+func (r RestoreRequest) log(level, format string, args ...any) {
+	if r.LogStage != nil {
+		r.LogStage(level, format, args...)
+	} else if r.Logf != nil {
+		r.Logf(format, args...)
+	}
+}
+
+func (r RestoreRequest) progress(p JobProgress) {
+	if r.ReportProgress != nil {
+		r.ReportProgress(p)
+	} else if r.Progressf != nil {
+		r.Progressf(p.Pct, p.Step, p.BytesDone)
+	}
 }
 
 // RestoreResult holds the executed SQL statements and summary.
@@ -122,4 +170,53 @@ func New(srv *db.Server, secrets ServerSecrets, store *db.Store, backupRoot stri
 // streamToDest opens dstPath, streams src through crypto.StreamArchive, and returns metrics.
 func streamToDest(dstPath string, src io.Reader, opts crypto.ArchiveOptions) (*crypto.ArchiveResult, error) {
 	return writeStreamFile(dstPath, src, opts)
+}
+
+// progressReader wraps an io.Reader and reports transferred bytes and smoothed speed every 350ms and at EOF.
+type progressReader struct {
+	r        io.Reader
+	total    int64
+	done     int64
+	started  time.Time
+	lastEmit time.Time
+	onTick   func(done, total, speedBps int64)
+}
+
+func newProgressReader(r io.Reader, total int64, onTick func(done, total, speedBps int64)) io.Reader {
+	if onTick == nil {
+		return r
+	}
+	now := time.Now()
+	return &progressReader{
+		r:       r,
+		total:   total,
+		started: now,
+		onTick:  onTick,
+	}
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	if n > 0 {
+		p.done += int64(n)
+		now := time.Now()
+		if p.lastEmit.IsZero() || now.Sub(p.lastEmit) >= 350*time.Millisecond {
+			elapsed := now.Sub(p.started).Seconds()
+			var bps int64
+			if elapsed > 0.05 {
+				bps = int64(float64(p.done) / elapsed)
+			}
+			p.lastEmit = now
+			p.onTick(p.done, p.total, bps)
+		}
+	}
+	if err == io.EOF {
+		elapsed := time.Since(p.started).Seconds()
+		var bps int64
+		if elapsed > 0.05 {
+			bps = int64(float64(p.done) / elapsed)
+		}
+		p.onTick(p.done, p.total, bps)
+	}
+	return n, err
 }

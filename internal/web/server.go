@@ -4,6 +4,7 @@ import (
 	"context"
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -82,7 +83,9 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/backups/{id}/pin", s.handleBackupPin)
 
 	s.mux.HandleFunc("GET /api/jobs", s.handleListJobs)
+	s.mux.HandleFunc("POST /api/jobs/clear", s.handleClearJobs)
 	s.mux.HandleFunc("GET /api/jobs/{id}", s.handleGetJob)
+	s.mux.HandleFunc("POST /api/jobs/{id}/cancel", s.handleCancelJob)
 
 	s.mux.HandleFunc("GET /api/settings", s.handleGetSettings)
 	s.mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
@@ -118,7 +121,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	dbs, _ := s.store.ListDatabases("")
 	tasks, _ := s.store.ListTasks()
 	backups, _ := s.store.ListBackupRecords("", "", false)
-	jobs, _ := s.store.ListJobs(12)
+	jobs, _ := s.store.ListJobs(100)
 
 	var totalStored, totalSource int64
 	versionBreakdown := map[string]int{}
@@ -139,10 +142,19 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 
 	activeJobs := 0
-	for _, j := range jobs {
-		if j.Status == "running" {
+	var activeJob *db.Job
+	for i := range jobs {
+		if jobs[i].Status == "running" {
 			activeJobs++
+			if activeJob == nil {
+				jc := jobs[i]
+				activeJob = &jc
+			}
 		}
+	}
+	recentJobs := jobs
+	if len(recentJobs) > 12 {
+		recentJobs = recentJobs[:12]
 	}
 
 	// Disk space on backup root via Statfs
@@ -192,12 +204,13 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 		"tasks_count":        len(tasks),
 		"restore_points":     len(backups),
 		"active_jobs":        activeJobs,
+		"active_job":         activeJob,
 		"stored_bytes":       totalStored,
 		"source_bytes":       totalSource,
 		"disk_total_bytes":   diskTotal,
 		"disk_free_bytes":    diskFree,
 		"version_breakdown":  versionBreakdown,
-		"recent_jobs":        jobs,
+		"recent_jobs":        recentJobs,
 		"daily_stats":        daily,
 		"servers":            servers,
 		"demo_available":     true,
@@ -205,6 +218,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 }
 
 type serverPayload struct {
+	ServerID       string `json:"server_id"`
 	Name           string `json:"name"`
 	ConnectionMode string `json:"connection_mode"`
 	Host           string `json:"host"`
@@ -384,7 +398,11 @@ func (s *Server) handleTestServer(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "Invalid JSON")
 		return
 	}
-	srv, secrets, err := s.payloadToServer(p, nil)
+	var existing *db.Server
+	if strings.TrimSpace(p.ServerID) != "" {
+		existing, _ = s.store.GetServer(strings.TrimSpace(p.ServerID))
+	}
+	srv, secrets, err := s.payloadToServer(p, existing)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
@@ -766,6 +784,10 @@ func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&req)
 	job, err := s.manager.TriggerTaskBackup(t, req.BackupType)
 	if err != nil {
+		if errors.Is(err, backup.ErrTaskAlreadyRunning) && job != nil {
+			writeJSON(w, http.StatusOK, map[string]any{"job": job, "already_running": true})
+			return
+		}
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
@@ -964,6 +986,24 @@ func (s *Server) handleGetJob(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"job": j})
+}
+
+func (s *Server) handleCancelJob(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.manager.CancelJob(id); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+}
+
+func (s *Server) handleClearJobs(w http.ResponseWriter, r *http.Request) {
+	deleted, err := s.store.ClearFinishedJobs()
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": deleted})
 }
 
 // ---------- Settings ----------

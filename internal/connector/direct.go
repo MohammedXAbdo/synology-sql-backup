@@ -280,9 +280,7 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 	}
 	defer conn.Close()
 
-	if req.Progressf != nil {
-		req.Progressf(10, "Querying SQL Server edition and backup paths", 0)
-	}
+	req.progress(JobProgress{Pct: 10, Phase: "connect", Step: "Querying SQL Server edition and backup paths", VerifyStatus: verifyInitial(req.VerifyOnly)})
 	var prodVer, edition, bkpPath string
 	var engineEd int
 	if err := conn.QueryRowContext(ctx, `SELECT CAST(SERVERPROPERTY('ProductVersion') AS NVARCHAR(128)), CAST(SERVERPROPERTY('Edition') AS NVARCHAR(256)), ISNULL(CAST(SERVERPROPERTY('EngineEdition') AS INT), 0), ISNULL(CAST(SERVERPROPERTY('InstanceDefaultBackupPath') AS NVARCHAR(512)), N'')`).
@@ -312,9 +310,7 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 		sqlDiskPath = strings.TrimRight(stagingDir, `\`) + `\` + tempFileName
 	}
 
-	if req.Progressf != nil {
-		req.Progressf(25, "Running SQL Server BACKUP command", 0)
-	}
+	req.progress(JobProgress{Pct: 20, Phase: "sql_backup", Step: "Running SQL Server BACKUP command", VerifyStatus: verifyInitial(req.VerifyOnly)})
 	bkpSQL := sqlengine.BuildBackupSQL(sqlengine.BackupCommandOptions{
 		DatabaseName: req.DatabaseName,
 		BackupType:   req.BackupType,
@@ -324,14 +320,10 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 		CopyOnly:     req.CopyOnly,
 		SQLAlgo:      sqlAlgo,
 	})
-	if req.Logf != nil {
-		req.Logf("Executing T-SQL: %s", bkpSQL)
-	}
+	req.log("SQL", "Executing T-SQL: %s", bkpSQL)
 	if _, err := conn.ExecContext(ctx, bkpSQL); err != nil {
 		if sqlAlgo == "ZSTD" && (strings.Contains(strings.ToUpper(err.Error()), "ZSTD") || strings.Contains(strings.ToUpper(err.Error()), "ALGORITHM")) {
-			if req.Logf != nil {
-				req.Logf("ZSTD syntax rejected by this build, falling back to standard native COMPRESSION...")
-			}
+			req.log("WARN", "ZSTD syntax rejected by this build, falling back to standard native COMPRESSION...")
 			sqlAlgo = "MSZIP"
 			bkpSQL = sqlengine.BuildBackupSQL(sqlengine.BackupCommandOptions{
 				DatabaseName: req.DatabaseName,
@@ -349,6 +341,7 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 			return nil, fmt.Errorf("SQL BACKUP failed: %w", err)
 		}
 	}
+	req.log("OK", "SQL Server BACKUP completed on staging path %s", sqlDiskPath)
 
 	// Clean up staged Windows temp file via SMB after transfer when using smb_pull.
 	var smbSession *smb2.Session
@@ -370,18 +363,22 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 	}
 
 	verified := false
+	verifyStatus := "skipped"
 	if req.VerifyOnly {
-		if req.Progressf != nil {
-			req.Progressf(55, "Running RESTORE VERIFYONLY integrity check", 0)
-		}
+		verifyStatus = "running"
+		req.progress(JobProgress{Pct: 48, Phase: "verify", Step: "Running RESTORE VERIFYONLY integrity check", VerifyStatus: "running", VerifyPct: 20})
 		vSQL := sqlengine.BuildVerifyOnlySQL(sqlDiskPath, req.Checksum)
-		if req.Logf != nil {
-			req.Logf("Executing: %s", vSQL)
-		}
+		req.log("VERIFY", "Executing: %s", vSQL)
 		if _, err := conn.ExecContext(ctx, vSQL); err != nil {
+			req.progress(JobProgress{Pct: 50, Phase: "verify", Step: "RESTORE VERIFYONLY failed", VerifyStatus: "failed", VerifyPct: 100})
 			return nil, fmt.Errorf("RESTORE VERIFYONLY failed: %w", err)
 		}
 		verified = true
+		verifyStatus = "passed"
+		req.progress(JobProgress{Pct: 62, Phase: "verify", Step: "Backup integrity verified", VerifyStatus: "passed", VerifyPct: 100})
+		req.log("OK", "RESTORE VERIFYONLY passed — backup set is valid")
+	} else {
+		req.log("VERIFY", "RESTORE VERIFYONLY skipped by task policy")
 	}
 
 	// Capture LSN metadata and logical file layout
@@ -416,16 +413,26 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 		_ = rows.Close()
 	}
 
-	if req.Progressf != nil {
-		req.Progressf(70, "Streaming backup file to Synology NAS", 0)
-	}
 	var res *crypto.ArchiveResult
 	if useUNC {
 		f, err := os.Open(localUNCDropPath)
 		if err != nil {
 			return nil, fmt.Errorf("UNC push completed at %s, wait/ensure NAS path %s matches share root: %w", sqlDiskPath, localUNCDropPath, err)
 		}
-		res, err = writeStreamFile(req.DestFilePath, f, crypto.ArchiveOptions{
+		var totalSize int64
+		if fi, sErr := f.Stat(); sErr == nil {
+			totalSize = fi.Size()
+		}
+		req.log("STREAM", "Processing UNC backup stream (%d bytes)...", totalSize)
+		req.progress(JobProgress{Pct: 66, Phase: "transfer", Step: "Archiving backup on Synology NAS", VerifyStatus: verifyStatus, VerifyPct: 100, BytesTotal: totalSize})
+		pr := newProgressReader(f, totalSize, func(done, total, bps int64) {
+			pct := 66
+			if total > 0 {
+				pct = 66 + int(float64(done)/float64(total)*30)
+			}
+			req.progress(JobProgress{Pct: min(pct, 96), Phase: "transfer", Step: "Archiving backup on Synology NAS", VerifyStatus: verifyStatus, VerifyPct: 100, BytesDone: done, BytesTotal: total, SpeedBps: bps})
+		})
+		res, err = writeStreamFile(req.DestFilePath, pr, crypto.ArchiveOptions{
 			CompressGzip: nasGzip,
 			EncryptAES:   req.EncryptAES,
 			Passphrase:   req.Passphrase,
@@ -440,7 +447,20 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 		if err != nil {
 			return nil, fmt.Errorf("open staged SMB file %s: %w", smbRelPath, err)
 		}
-		res, err = writeStreamFile(req.DestFilePath, rf, crypto.ArchiveOptions{
+		var totalSize int64
+		if fi, sErr := rf.Stat(); sErr == nil {
+			totalSize = fi.Size()
+		}
+		req.log("STREAM", "Streaming backup over SMB2/3 (%d bytes)...", totalSize)
+		req.progress(JobProgress{Pct: 66, Phase: "transfer", Step: "Streaming backup over SMB2/3 to Synology NAS", VerifyStatus: verifyStatus, VerifyPct: 100, BytesTotal: totalSize})
+		pr := newProgressReader(rf, totalSize, func(done, total, bps int64) {
+			pct := 66
+			if total > 0 {
+				pct = 66 + int(float64(done)/float64(total)*30)
+			}
+			req.progress(JobProgress{Pct: min(pct, 96), Phase: "transfer", Step: "Streaming backup over SMB2/3 to Synology NAS", VerifyStatus: verifyStatus, VerifyPct: 100, BytesDone: done, BytesTotal: total, SpeedBps: bps})
+		})
+		res, err = writeStreamFile(req.DestFilePath, pr, crypto.ArchiveOptions{
 			CompressGzip: nasGzip,
 			EncryptAES:   req.EncryptAES,
 			Passphrase:   req.Passphrase,
@@ -451,9 +471,7 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 		}
 	}
 
-	if req.Progressf != nil {
-		req.Progressf(98, "Backup transfer complete", res.StoredBytes)
-	}
+	req.progress(JobProgress{Pct: 98, Phase: "finalize", Step: "Finalizing backup catalog & SHA-256", VerifyStatus: verifyStatus, VerifyPct: 100, BytesDone: res.StoredBytes, BytesTotal: res.SourceBytes})
 	return &BackupResult{
 		SQLAlgo:         sqlAlgo,
 		Compressed:      sqlAlgo != "" || nasGzip,
@@ -472,6 +490,13 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 		StartedAt:       started,
 		CompletedAt:     time.Now().UTC(),
 	}, nil
+}
+
+func verifyInitial(enabled bool) string {
+	if enabled {
+		return "pending"
+	}
+	return "skipped"
 }
 
 func (d *DirectConnector) RunRestore(ctx context.Context, req RestoreRequest) (*RestoreResult, error) {

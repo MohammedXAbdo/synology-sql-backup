@@ -45,19 +45,22 @@ func (s *Scheduler) tick(now time.Time) {
 		if !t.Enabled {
 			continue
 		}
-		if isDue(t.FullSchedule, t.LastFullRunAt, now) {
+		if _, running := s.manager.IsTaskRunning(t.ID); running {
+			continue
+		}
+		if isDue(t.FullSchedule, t.LastFullRunAt, t.CreatedAt, now) {
 			if _, err := s.manager.TriggerTaskBackup(&t, "FULL"); err != nil {
 				log.Printf("scheduler FULL error for task %s: %v", t.Name, err)
 			}
 			continue
 		}
-		if t.DiffEnabled && isDue(t.DiffSchedule, t.LastDiffRunAt, now) {
+		if t.DiffEnabled && isDue(t.DiffSchedule, t.LastDiffRunAt, t.CreatedAt, now) {
 			if _, err := s.manager.TriggerTaskBackup(&t, "DIFF"); err != nil {
 				log.Printf("scheduler DIFF error for task %s: %v", t.Name, err)
 			}
 			continue
 		}
-		if t.LogEnabled && isDue(t.LogSchedule, t.LastLogRunAt, now) {
+		if t.LogEnabled && isDue(t.LogSchedule, t.LastLogRunAt, t.CreatedAt, now) {
 			if _, err := s.manager.TriggerTaskBackup(&t, "LOG"); err != nil {
 				log.Printf("scheduler LOG error for task %s: %v", t.Name, err)
 			}
@@ -65,10 +68,14 @@ func (s *Scheduler) tick(now time.Time) {
 	}
 }
 
-func isDue(cfg db.ScheduleConfig, lastRunISO string, now time.Time) bool {
+func isDue(cfg db.ScheduleConfig, lastRunISO, createdAtISO string, now time.Time) bool {
 	var lastRun time.Time
 	if lastRunISO != "" {
 		lastRun, _ = time.Parse(time.RFC3339, lastRunISO)
+	}
+	baseline := lastRun
+	if baseline.IsZero() && createdAtISO != "" {
+		baseline, _ = time.Parse(time.RFC3339, createdAtISO)
 	}
 
 	switch strings.ToLower(strings.TrimSpace(cfg.Mode)) {
@@ -98,13 +105,19 @@ func isDue(cfg db.ScheduleConfig, lastRunISO string, now time.Time) bool {
 		if mins <= 0 {
 			mins = 360
 		}
-		return lastRun.IsZero() || now.Sub(lastRun) >= time.Duration(mins)*time.Minute
+		if baseline.IsZero() {
+			return false
+		}
+		return now.Sub(baseline) >= time.Duration(mins)*time.Minute
 	case "interval_minutes":
 		mins := cfg.IntervalMinutes
 		if mins <= 0 {
 			mins = 30
 		}
-		return lastRun.IsZero() || now.Sub(lastRun) >= time.Duration(mins)*time.Minute
+		if baseline.IsZero() {
+			return false
+		}
+		return now.Sub(baseline) >= time.Duration(mins)*time.Minute
 	default:
 		return false
 	}

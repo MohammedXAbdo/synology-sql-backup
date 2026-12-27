@@ -20,6 +20,9 @@ import (
 	"synosqlbackup/internal/sqlengine"
 )
 
+// ErrTaskAlreadyRunning indicates that a backup job for this task is already active.
+var ErrTaskAlreadyRunning = errors.New("task is already running")
+
 // Manager orchestrates backup jobs, per-DB locking, LSN chain tracking, retention pruning,
 // notifications, and Point-in-Time / Cross-Server restores.
 type Manager struct {
@@ -28,18 +31,43 @@ type Manager struct {
 	notifier   *notify.Dispatcher
 	backupRoot string
 
-	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	mu          sync.Mutex
+	locks       map[string]*sync.Mutex
+	activeTasks map[string]string
+	jobCancels  map[string]context.CancelFunc
 }
 
 func NewManager(store *db.Store, vault *crypto.Vault, notifier *notify.Dispatcher, backupRoot string) *Manager {
+	_, _ = store.CleanupStaleRunningJobs()
 	return &Manager{
-		store:      store,
-		vault:      vault,
-		notifier:   notifier,
-		backupRoot: backupRoot,
-		locks:      make(map[string]*sync.Mutex),
+		store:       store,
+		vault:       vault,
+		notifier:    notifier,
+		backupRoot:  backupRoot,
+		locks:       make(map[string]*sync.Mutex),
+		activeTasks: make(map[string]string),
+		jobCancels:  make(map[string]context.CancelFunc),
 	}
+}
+
+// IsTaskRunning returns the active job ID and true if the given task currently has a running job.
+func (m *Manager) IsTaskRunning(taskID string) (string, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	jid, ok := m.activeTasks[taskID]
+	return jid, ok
+}
+
+// CancelJob cancels a running backup or restore job context by job ID.
+func (m *Manager) CancelJob(jobID string) error {
+	m.mu.Lock()
+	cancel, ok := m.jobCancels[jobID]
+	m.mu.Unlock()
+	if !ok {
+		return errors.New("job is not currently running")
+	}
+	cancel()
+	return nil
 }
 
 // EffectiveBackupRoot returns the configured backup root dir (or startup default).
@@ -155,11 +183,31 @@ func (m *Manager) TriggerTaskBackup(task *db.BackupTask, backupType string) (*db
 		return nil, fmt.Errorf("invalid backup type %q (expected FULL, DIFF, or LOG)", btype)
 	}
 
+	m.mu.Lock()
+	if activeID, running := m.activeTasks[task.ID]; running {
+		m.mu.Unlock()
+		if existing, err := m.store.GetJob(activeID); err == nil && existing.Status == "running" {
+			return existing, ErrTaskAlreadyRunning
+		}
+		// Stale entry cleanup fallback
+		m.mu.Lock()
+		if m.activeTasks[task.ID] == activeID {
+			delete(m.activeTasks, task.ID)
+		}
+		m.mu.Unlock()
+	} else {
+		m.mu.Unlock()
+	}
+
 	srv, err := m.store.GetServer(task.ServerID)
 	if err != nil {
 		return nil, fmt.Errorf("load server %s: %w", task.ServerID, err)
 	}
 
+	vStatus := "skipped"
+	if task.VerifyOnly {
+		vStatus = "pending"
+	}
 	job := &db.Job{
 		ID:           "job-" + uuid.NewString()[:8],
 		JobType:      "BACKUP",
@@ -169,9 +217,15 @@ func (m *Manager) TriggerTaskBackup(task *db.BackupTask, backupType string) (*db
 		DatabaseName: strings.Join(task.SelectedDatabases, ", "),
 		BackupType:   btype,
 		Status:       "running",
-		ProgressPct:  5,
+		ProgressPct:  3,
+		Phase:        "connect",
+		VerifyStatus: vStatus,
+		VerifyPct:    0,
 		CurrentStep:  "Initializing backup job",
 		StartedAt:    time.Now().UTC().Format(time.RFC3339),
+	}
+	if !task.VerifyOnly {
+		job.VerifyPct = 100
 	}
 	if task.DatabaseSelection == "all_user" {
 		job.DatabaseName = "ALL USER DBs"
@@ -180,28 +234,55 @@ func (m *Manager) TriggerTaskBackup(task *db.BackupTask, backupType string) (*db
 		return nil, err
 	}
 
+	m.mu.Lock()
+	m.activeTasks[task.ID] = job.ID
+	m.mu.Unlock()
+
 	go m.executeTaskBackup(job, task, srv, btype)
 	return job, nil
 }
 
 func (m *Manager) appendLog(job *db.Job, format string, args ...any) {
-	line := fmt.Sprintf("[%s] %s\n", time.Now().UTC().Format("15:04:05"), fmt.Sprintf(format, args...))
+	m.appendStageLog(job, "INFO", format, args...)
+}
+
+func (m *Manager) appendStageLog(job *db.Job, level, format string, args ...any) {
+	lvl := strings.ToUpper(strings.TrimSpace(level))
+	if lvl == "" {
+		lvl = "INFO"
+	}
+	msg := strings.ReplaceAll(fmt.Sprintf(format, args...), "\n", " ")
+	line := fmt.Sprintf("%s|%s|%s\n", time.Now().UTC().Format(time.RFC3339), lvl, msg)
 	job.LogsText += line
 	_ = m.store.UpdateJob(job)
 }
 
 func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Server, requestedType string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
-	defer cancel()
+	m.mu.Lock()
+	m.jobCancels[job.ID] = cancel
+	m.mu.Unlock()
+	defer func() {
+		cancel()
+		m.mu.Lock()
+		delete(m.jobCancels, job.ID)
+		if m.activeTasks[task.ID] == job.ID {
+			delete(m.activeTasks, task.ID)
+		}
+		m.mu.Unlock()
+	}()
 
 	var logMu sync.Mutex
-	logf := func(format string, args ...any) {
+	logStage := func(level, format string, args ...any) {
 		logMu.Lock()
 		defer logMu.Unlock()
-		m.appendLog(job, format, args...)
+		m.appendStageLog(job, level, format, args...)
+	}
+	logf := func(format string, args ...any) {
+		logStage("INFO", format, args...)
 	}
 
-	logf("Starting %s backup task %q on %s (%s)", requestedType, task.Name, srv.Name, srv.SQLVersionName)
+	logStage("INIT", "Starting %s backup task %q on %s (%s)", requestedType, task.Name, srv.Name, srv.SQLVersionName)
 	secrets, err := m.decryptSecrets(srv)
 	if err != nil {
 		m.finishJobFailed(job, task, srv, err)
@@ -243,18 +324,27 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 	var warnings []string
 	var totalBytes int64
 	succeeded := 0
+	allVerified := task.VerifyOnly
 
 	for idx, dbName := range targets {
 		lk := m.dbLock(srv.ID, dbName)
-		lk.Lock()
+		if !lk.TryLock() {
+			logMu.Lock()
+			job.Phase = "queued"
+			job.CurrentStep = fmt.Sprintf("Waiting in queue for active operation on [%s]", dbName)
+			m.appendStageLog(job, "INFO", "Waiting in queue for active operation on [%s] to finish...", dbName)
+			logMu.Unlock()
+			lk.Lock()
+		}
 
 		effectiveType := requestedType
+		autoPromoted := false
 		meta := dbMeta[strings.ToLower(dbName)]
 
 		// Guardrail: Transaction Log backups cannot run against SIMPLE recovery model.
 		if effectiveType == "LOG" && strings.EqualFold(meta.RecoveryModel, "SIMPLE") {
 			msg := fmt.Sprintf("Skipped LOG backup for [%s]: recovery model is SIMPLE (switch to FULL to enable PITR)", dbName)
-			logf("WARN: %s", msg)
+			logStage("WARN", "%s", msg)
 			warnings = append(warnings, msg)
 			lk.Unlock()
 			continue
@@ -271,9 +361,16 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 				}
 			}
 			if baseChainID == "" {
-				logf("No prior FULL backup chain found for [%s]; auto-promoting %s to FULL", dbName, effectiveType)
+				logStage("WARN", "No prior FULL backup chain found for [%s]; auto-promoting %s to FULL", dbName, effectiveType)
 				effectiveType = "FULL"
+				autoPromoted = true
 			}
+		}
+
+		useCopyOnly := task.CopyOnly
+		if autoPromoted && useCopyOnly {
+			useCopyOnly = false
+			logStage("WARN", "Initial base FULL backup runs without COPY_ONLY so Differential/Log chain has a valid base LSN")
 		}
 
 		ext := ".bak"
@@ -297,35 +394,60 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 
 		basePct := int(float64(idx) / float64(len(targets)) * 90)
 		spanPct := max(90/len(targets), 1)
-		progressf := func(localPct int, step string, bytesDone int64) {
+		reportProgress := func(p connector.JobProgress) {
 			logMu.Lock()
 			defer logMu.Unlock()
-			job.ProgressPct = min(basePct+(localPct*spanPct)/100, 96)
-			job.CurrentStep = fmt.Sprintf("[%s] %s", dbName, step)
-			if bytesDone > 0 {
-				job.BytesTransferred = totalBytes + bytesDone
+			job.ProgressPct = min(basePct+(p.Pct*spanPct)/100, 97)
+			if p.Phase != "" {
+				job.Phase = p.Phase
+			}
+			if p.Step != "" {
+				job.CurrentStep = fmt.Sprintf("[%s] %s", dbName, p.Step)
+			}
+			if p.VerifyStatus != "" {
+				job.VerifyStatus = p.VerifyStatus
+			}
+			if p.VerifyPct > 0 || p.VerifyStatus == "passed" || p.VerifyStatus == "skipped" {
+				job.VerifyPct = p.VerifyPct
+			}
+			if p.BytesDone > 0 {
+				job.BytesTransferred = totalBytes + p.BytesDone
+			}
+			if p.BytesTotal > 0 {
+				job.BytesTotal = totalBytes + p.BytesTotal
+			}
+			if p.SpeedBps > 0 {
+				job.SpeedBps = p.SpeedBps
 			}
 			_ = m.store.UpdateJob(job)
 		}
+		progressf := func(localPct int, step string, bytesDone int64) {
+			reportProgress(connector.JobProgress{Pct: localPct, Step: step, BytesDone: bytesDone})
+		}
 
-		logf("Backing up [%s] (%s) -> %s", dbName, effectiveType, destPath)
+		logStage("INIT", "Backing up [%s] (%s) -> %s", dbName, effectiveType, destPath)
 		res, bErr := conn.RunBackup(ctx, connector.BackupRequest{
 			DatabaseName:    dbName,
 			BackupType:      effectiveType,
 			Checksum:        task.Checksum,
 			VerifyOnly:      task.VerifyOnly,
-			CopyOnly:        task.CopyOnly,
+			CopyOnly:        useCopyOnly,
 			CompressionMode: task.CompressionMode,
 			EncryptAES:      task.EncryptionEnabled,
 			Passphrase:      passphrase,
 			DestFilePath:    destPath,
 			Logf:            logf,
+			LogStage:        logStage,
 			Progressf:       progressf,
+			ReportProgress:  reportProgress,
 		})
 		if bErr != nil {
 			lk.Unlock()
 			m.finishJobFailed(job, task, srv, fmt.Errorf("database [%s]: %w", dbName, bErr))
 			return
+		}
+		if task.VerifyOnly && !res.Verified {
+			allVerified = false
 		}
 
 		recID := "bkp-" + uuid.NewString()[:12]
@@ -368,7 +490,7 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 			CompressionAlgo:    compAlgo,
 			Encrypted:          res.Encrypted,
 			Verified:           res.Verified,
-			CopyOnly:           task.CopyOnly && effectiveType != "DIFF",
+			CopyOnly:           useCopyOnly && effectiveType != "DIFF",
 			LogicalFilesJSON:   string(logicalJSON),
 			Status:             "completed",
 		}
@@ -380,14 +502,14 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 		_ = m.store.UpdateDatabaseBackupTimestamp(srv.ID, dbName, effectiveType, rec.CompletedAt)
 		totalBytes += res.StoredSizeBytes
 		succeeded++
-		logf("Completed [%s] %s: stored=%d bytes, algo=%s, encrypted=%v, verified=%v, sha256=%.12s...",
+		logStage("OK", "Completed [%s] %s: stored=%d bytes, algo=%s, encrypted=%v, verified=%v, sha256=%.12s...",
 			dbName, effectiveType, res.StoredSizeBytes, compAlgo, res.Encrypted, res.Verified, res.SHA256)
 
 		// Apply retention policy after every FULL backup.
 		if effectiveType == "FULL" {
-			pruned := m.applyRetention(srv.ID, dbName, task, logf)
+			pruned := m.applyRetention(srv.ID, dbName, task, func(f string, a ...any) { logStage("INFO", f, a...) })
 			if pruned > 0 {
-				logf("Retention pruned %d expired backup chain(s) for [%s]", pruned, dbName)
+				logStage("INFO", "Retention pruned %d expired backup chain(s) for [%s]", pruned, dbName)
 			}
 		}
 		lk.Unlock()
@@ -397,7 +519,20 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 	_ = m.store.UpdateTaskLastRun(task.ID, requestedType, now)
 	job.CompletedAt = now
 	job.ProgressPct = 100
+	job.Phase = "done"
+	job.SpeedBps = 0
 	job.BytesTransferred = totalBytes
+	if task.VerifyOnly {
+		if allVerified {
+			job.VerifyStatus = "passed"
+			job.VerifyPct = 100
+		} else {
+			job.VerifyStatus = "failed"
+		}
+	} else {
+		job.VerifyStatus = "skipped"
+		job.VerifyPct = 100
+	}
 	if len(warnings) > 0 {
 		job.Status = "warning"
 		job.CurrentStep = "Completed with warnings"
@@ -421,19 +556,31 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 }
 
 func (m *Manager) finishJobFailed(job *db.Job, task *db.BackupTask, srv *db.Server, err error) {
+	msg := err.Error()
+	if errors.Is(err, context.Canceled) {
+		msg = "تم إيقاف العملية بواسطة المستخدم / Job cancelled by user"
+	}
 	job.Status = "failed"
-	job.ErrorMessage = err.Error()
+	job.Phase = "done"
+	job.SpeedBps = 0
+	if job.VerifyStatus == "running" {
+		job.VerifyStatus = "failed"
+	}
+	job.ErrorMessage = msg
 	job.CurrentStep = "Failed"
+	if errors.Is(err, context.Canceled) {
+		job.CurrentStep = "Cancelled"
+	}
 	job.CompletedAt = time.Now().UTC().Format(time.RFC3339)
-	m.appendLog(job, "ERROR: %v", err)
+	m.appendStageLog(job, "ERROR", "%s", msg)
 
-	if task != nil && task.NotifyOnFailure && m.notifier != nil {
+	if task != nil && task.NotifyOnFailure && m.notifier != nil && !errors.Is(err, context.Canceled) {
 		m.notifier.Send(notify.Event{
 			Title:    fmt.Sprintf("Backup Failed: %s", task.Name),
 			Status:   "failed",
 			Server:   srv.Name,
 			Database: job.DatabaseName,
-			Message:  err.Error(),
+			Message:  msg,
 		})
 	}
 }
@@ -673,6 +820,9 @@ func (m *Manager) StartRestore(p RestoreParams) (*db.Job, error) {
 		BackupType:   fmt.Sprintf("%d-STEP", len(plan.Chain)),
 		Status:       "running",
 		ProgressPct:  5,
+		Phase:        "connect",
+		VerifyStatus: "skipped",
+		VerifyPct:    100,
 		CurrentStep:  "Preparing restore chain",
 		StartedAt:    time.Now().UTC().Format(time.RFC3339),
 	}
@@ -686,26 +836,52 @@ func (m *Manager) StartRestore(p RestoreParams) (*db.Job, error) {
 
 func (m *Manager) executeRestore(job *db.Job, tgtSrv *db.Server, p RestoreParams, plan *RestorePlan) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Hour)
-	defer cancel()
+	m.mu.Lock()
+	m.jobCancels[job.ID] = cancel
+	m.mu.Unlock()
+	defer func() {
+		cancel()
+		m.mu.Lock()
+		delete(m.jobCancels, job.ID)
+		m.mu.Unlock()
+	}()
 
 	var logMu sync.Mutex
-	logf := func(format string, args ...any) {
+	logStage := func(level, format string, args ...any) {
 		logMu.Lock()
 		defer logMu.Unlock()
-		m.appendLog(job, format, args...)
+		m.appendStageLog(job, level, format, args...)
 	}
-	progressf := func(pct int, step string, bytesDone int64) {
+	logf := func(format string, args ...any) {
+		logStage("INFO", format, args...)
+	}
+	reportProgress := func(pr connector.JobProgress) {
 		logMu.Lock()
 		defer logMu.Unlock()
-		job.ProgressPct = pct
-		job.CurrentStep = step
-		if bytesDone > 0 {
-			job.BytesTransferred = bytesDone
+		job.ProgressPct = pr.Pct
+		if pr.Phase != "" {
+			job.Phase = pr.Phase
+		}
+		if pr.Step != "" {
+			job.CurrentStep = pr.Step
+		}
+		if pr.BytesDone > 0 {
+			job.BytesTransferred = pr.BytesDone
 		}
 		_ = m.store.UpdateJob(job)
 	}
+	progressf := func(pct int, step string, bytesDone int64) {
+		phase := "transfer"
+		if pct >= 65 {
+			phase = "sql_backup"
+		}
+		if pct >= 98 {
+			phase = "finalize"
+		}
+		reportProgress(connector.JobProgress{Pct: pct, Phase: phase, Step: step, BytesDone: bytesDone})
+	}
 
-	logf("Starting restore of [%s] -> %s.[%s] (%d step(s))", p.SourceDatabase, tgtSrv.Name, p.TargetDatabase, len(plan.Chain))
+	logStage("INIT", "Starting restore of [%s] -> %s.[%s] (%d step(s))", p.SourceDatabase, tgtSrv.Name, p.TargetDatabase, len(plan.Chain))
 	secrets, err := m.decryptSecrets(tgtSrv)
 	if err != nil {
 		m.finishJobFailed(job, nil, tgtSrv, err)
@@ -737,15 +913,17 @@ func (m *Manager) executeRestore(job *db.Job, tgtSrv *db.Server, p RestoreParams
 
 	conn := connector.New(tgtSrv, secrets, m.store, m.EffectiveBackupRoot())
 	res, err := conn.RunRestore(ctx, connector.RestoreRequest{
-		TargetDB:      p.TargetDatabase,
-		Overwrite:     p.Overwrite,
-		SingleUser:    p.SingleUser,
-		TailLogBackup: p.TailLogBackup,
-		FileMoves:     plan.FileMoves,
-		StopAt:        stopAtPtr,
-		Chain:         sources,
-		Logf:          logf,
-		Progressf:     progressf,
+		TargetDB:       p.TargetDatabase,
+		Overwrite:      p.Overwrite,
+		SingleUser:     p.SingleUser,
+		TailLogBackup:  p.TailLogBackup,
+		FileMoves:      plan.FileMoves,
+		StopAt:         stopAtPtr,
+		Chain:          sources,
+		Logf:           logf,
+		LogStage:       logStage,
+		Progressf:      progressf,
+		ReportProgress: reportProgress,
 	})
 	if err != nil {
 		m.finishJobFailed(job, nil, tgtSrv, err)
@@ -754,10 +932,12 @@ func (m *Manager) executeRestore(job *db.Job, tgtSrv *db.Server, p RestoreParams
 
 	job.Status = "completed"
 	job.ProgressPct = 100
+	job.Phase = "done"
+	job.SpeedBps = 0
 	job.CurrentStep = "Restore complete"
 	job.Summary = res.Summary
 	job.CompletedAt = time.Now().UTC().Format(time.RFC3339)
-	logf("SUCCESS: %s", res.Summary)
+	logStage("OK", "%s", res.Summary)
 }
 
 // ResolvePassphraseForRecord returns the custom passphrase or falls back to the owning task's decrypted passphrase.
