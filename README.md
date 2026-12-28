@@ -32,15 +32,26 @@
 
 ---
 
-## التثبيت على Synology NAS (DSM 7)
+## التثبيت والتحديث التلقائي على Synology NAS (DSM 7)
 
-1. اختر ملف الحزمة المناسب لمعالج جهازك من مجلد `dist/`:
-   - أجهزة Intel / AMD: `SynoSQLBackup_x86_64_1.0.0-0001.spk`
-   - أجهزة ARM64: `SynoSQLBackup_aarch64_1.0.0-0001.spk`
+### الطريقة 1 (مستوصى بها): عبر Synology Package Center (تحديثات تلقائية)
+1. افتح **Package Center** ← **Settings** ← **General** ← اختر **Any publisher**.
+2. افتح تبويب **Package Sources** ← اضغط **Add**.
+3. اكتب الاسم `Active SQL Backup` والصق الرابط المناسب لمعالج جهازك:
+   - **Intel / AMD (`x86_64`):** `https://mohammedxabdo.github.io/synology-sql-backup/x86_64/index.json`
+   - **ARM64 (`aarch64`):** `https://mohammedxabdo.github.io/synology-sql-backup/aarch64/index.json`
+4. ثبّت **Active SQL Backup** من تبويب **Community**، وستظهر التحديثات وزر **Update** تلقائياً داخل Package Center.
+
+*(كما يمكنك فتح [صفحة مستودع الحزم](https://mohammedxabdo.github.io/synology-sql-backup/) لنسخ الرابط بضغطة زر.)*
+
+### الطريقة 2: التثبيت اليدوي (.spk)
+1. اختر ملف الحزمة المناسب لمعالج جهازك من [GitHub Releases](https://github.com/MohammedXAbdo/synology-sql-backup/releases/latest):
+   - أجهزة Intel / AMD: `SynoSQLBackup_x86_64_1.5.0-0001.spk`
+   - أجهزة ARM64: `SynoSQLBackup_aarch64_1.5.0-0001.spk`
 2. افتح **Package Center** في DSM -> **Settings** -> **General** -> اختر **Any publisher** (لأن الحزمة غير موقّعة من متجر Synology).
 3. اضغط **Manual Install** وارفع ملف `.spk`.
 4. حدد المنفذ (الافتراضي `9850`) واسم المجلد المشترك (الافتراضي `SQLBackups`).
-5. بعد التثبيت سيظهر التطبيق في القائمة الرئيسية لـ DSM ويعمل على `http://<NAS_IP>:9850`.
+5. بعد التثبيت سيظهر التطبيق في القائمة الرئيسية لـ DSM ويعمل على `http://<NAS_IP>:9850` (مع فحص تحديثات تلقائي داخل التطبيق أيضاً).
 
 ## البناء والاختبار من المصدر
 

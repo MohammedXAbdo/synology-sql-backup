@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-1.4.0-0001}"
+VERSION="${VERSION:-1.5.0-0001}"
 SPK_X86="${ROOT}/dist/SynoSQLBackup_x86_64_${VERSION}.spk"
 SPK_ARM="${ROOT}/dist/SynoSQLBackup_aarch64_${VERSION}.spk"
 
@@ -98,8 +98,22 @@ FONT_SIZE="${FONT_BYTES##*:}"
 [ "${FONT_CODE}" = "200" ] && [ "${FONT_SIZE}" -gt 10000 ] || { echo "Offline font check failed: ${FONT_BYTES}" >&2; exit 1; }
 echo "    OK /fonts/cairo-arabic-wght-normal.woff2 (${FONT_SIZE} bytes)"
 
-curl -fsS "http://127.0.0.1:19850/api/system/update/status" | grep -q "\"current_version\":\"${VERSION}\""
-echo "    OK /api/system/update/status"
+UPD_JSON="$(curl -fsS "http://127.0.0.1:19850/api/system/update/status")"
+echo "${UPD_JSON}" | grep -q "\"current_version\":\"${VERSION}\""
+echo "${UPD_JSON}" | grep -q "\"package_source_url\":\"https://mohammedxabdo.github.io/synology-sql-backup/x86_64/index.json\""
+echo "    OK /api/system/update/status (version + package_source_url)"
+
+python3 "${ROOT}/scripts/build-catalog.py" \
+    --version "${VERSION}" \
+    --tag "v${VERSION%%-*}" \
+    --repo "MohammedXAbdo/synology-sql-backup" \
+    --base-url "https://mohammedxabdo.github.io/synology-sql-backup" \
+    --dist "${ROOT}/dist" \
+    --output "${TMP}/site"
+for req_site in x86_64/index.json aarch64/index.json icon-72.png icon-256.png .nojekyll index.html; do
+    test -f "${TMP}/site/${req_site}" || { echo "MISSING catalog file: ${req_site}" >&2; exit 1; }
+done
+echo "    OK scripts/build-catalog.py (x86_64/index.json, aarch64/index.json, icons, index.html)"
 
 curl -fsS -X POST "http://127.0.0.1:19850/api/demo/seed" | grep -q "WIN-SQL2025-ERP"
 echo "    OK /api/demo/seed"

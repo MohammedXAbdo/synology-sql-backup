@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-1.4.0-0001}"
+VERSION="${VERSION:-1.5.0-0001}"
 BUILD="${ROOT}/build"
 DIST="${ROOT}/dist"
 SPK_SRC="${ROOT}/spk"
@@ -58,10 +58,10 @@ build_arch() {
 }
 
 build_arch "x86_64" "amd64" \
-    "x86_64 apollolake avoton braswell broadwell broadwellnk broadwellnkv2 broadwellntbap bromolow cedarview denverton epyc7002 geminilake grantley kvmx64 purley r1000 v1000"
+    "x86_64 apollolake avoton braswell broadwell broadwellnk broadwellnkv2 broadwellntbap bromolow cedarview coffeelake denverton epyc7002 geminilake geminilakenk grantley icelaked kvmx64 purley r1000 r1000nk skylaked v1000 v1000nk"
 
 build_arch "aarch64" "arm64" \
-    "aarch64 armv8 armada37xx armada38x rtd1296 rtd1619b"
+    "aarch64 armv8 armada37xx rtd1296 rtd1619 rtd1619b"
 
 echo
 echo "==> Build complete:"

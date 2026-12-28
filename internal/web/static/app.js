@@ -139,6 +139,7 @@ function applyLang() {
     }
     syncTaskFormState();
   }
+  if (typeof syncUpdateIndicators === "function") syncUpdateIndicators(state.lastCheck);
   updateThemeButton();
 }
 
@@ -1306,9 +1307,94 @@ async function loadSettings() {
   await loadUpdateStatus();
 }
 
-async function loadUpdateStatus() {
+function legacyCopy(text) {
+  const previousFocus = document.activeElement;
+  const field = Object.assign(document.createElement("textarea"), { value: text });
+  field.setAttribute("readonly", "");
+  field.style.cssText = "position:fixed;inset-block-start:0;opacity:0";
+  document.body.append(field);
+  field.select();
   try {
-    const st = await api("/api/system/update/status");
+    return document.execCommand("copy");
+  } finally {
+    field.remove();
+    previousFocus?.focus?.({ preventScroll: true });
+  }
+}
+
+async function copyTextWithFallback(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return legacyCopy(text);
+  }
+}
+
+const copyTipTimers = new WeakMap();
+let lastCopyAnnouncement = "";
+
+function reportCopyResult(button, ok) {
+  const tip = button.nextElementSibling;
+  if (!tip) return;
+  clearTimeout(copyTipTimers.get(button));
+  button.removeAttribute("data-copied");
+  button.removeAttribute("data-failed");
+  let msg = ok ? t("copied_short") : t("copy_failed_short");
+  if (msg === lastCopyAnnouncement) msg += "\u00A0";
+  lastCopyAnnouncement = msg;
+  tip.textContent = "";
+  void button.offsetWidth;
+  button.setAttribute(ok ? "data-copied" : "data-failed", "");
+  requestAnimationFrame(() => { tip.textContent = msg; });
+  copyTipTimers.set(button, setTimeout(() => {
+    button.removeAttribute("data-copied");
+    button.removeAttribute("data-failed");
+    tip.textContent = "";
+  }, 2000));
+}
+
+async function runCopyCommand(button, target) {
+  const text = target.matches("input, textarea") ? target.value : target.innerText.trim();
+  if (!text) return;
+  const ok = await copyTextWithFallback(text);
+  reportCopyResult(button, ok);
+}
+
+function computePackageSourceURL(repo, arch) {
+  const clean = String(repo || "MohammedXAbdo/synology-sql-backup")
+    .trim()
+    .replace(/^https?:\/\/github\.com\//i, "")
+    .replace(/\.git$/i, "")
+    .replace(/^\/+|\/+$/g, "");
+  const parts = clean.split("/");
+  const valid = parts.length === 2 && parts[0] && parts[1] && !clean.includes("..");
+  const owner = (valid ? parts[0] : "MohammedXAbdo").toLowerCase();
+  const name = valid ? parts[1] : "synology-sql-backup";
+  const key = arch === "aarch64" || arch === "arm64" ? "aarch64" : "x86_64";
+  return `https://${owner}.github.io/${name}/${key}/index.json`;
+}
+
+function syncUpdateIndicators(checkRes) {
+  const hasUpdate = !!(checkRes && checkRes.update_available);
+  const dot = $("#update-dot");
+  if (dot) dot.hidden = !hasUpdate;
+  const pill = $("#topbar-update-pill");
+  if (pill) {
+    if (hasUpdate && checkRes.latest_version) {
+      pill.textContent = state.lang === "ar"
+        ? `تحديث متاح: v${checkRes.latest_version}`
+        : `Update: v${checkRes.latest_version}`;
+      pill.hidden = false;
+    } else {
+      pill.hidden = true;
+    }
+  }
+}
+
+async function loadUpdateStatus({ autoCheck = false } = {}) {
+  try {
+    const st = await api(`/api/system/update/status${autoCheck ? "?auto=1" : ""}`);
     state.updateArch = st.arch || "";
     state.lastCheck = st.last_check || null;
     state.stagedSPKReady = !!st.staged_spk_ready;
@@ -1318,11 +1404,18 @@ async function loadUpdateStatus() {
     if ($("#set-github-repo") && !$("#set-github-repo").value && st.github_repo) {
       $("#set-github-repo").value = st.github_repo;
     }
-    if ($("#update-dot")) {
-      $("#update-dot").hidden = !(st.last_check && st.last_check.update_available);
+    if ($("#pkg-source-url")) {
+      const repoVal = $("#set-github-repo")?.value?.trim() || st.github_repo;
+      $("#pkg-source-url").value = st.package_source_url && repoVal === st.github_repo
+        ? st.package_source_url
+        : computePackageSourceURL(repoVal, state.updateArch);
     }
+    syncUpdateIndicators(st.last_check);
     if (st.last_check) {
       renderUpdateCheck(st.last_check);
+    } else if (autoCheck && !loadUpdateStatus._didInitialCheck) {
+      loadUpdateStatus._didInitialCheck = true;
+      setTimeout(() => { checkGitHubUpdate({ silent: true }); }, 1500);
     }
     if (st.apply && st.apply.state && st.apply.state !== "idle") {
       renderApplyStatus(st.apply);
@@ -1347,7 +1440,7 @@ function renderUpdateCheck(res) {
   const dlLink = $("#link-download-spk");
   const relLink = $("#link-release-page");
 
-  if ($("#update-dot")) $("#update-dot").hidden = !res.update_available;
+  syncUpdateIndicators(res);
 
   if (res.update_available) {
     box.className = "update-box available";
@@ -1421,13 +1514,16 @@ function renderApplyStatus(apply) {
   }
 }
 
-async function checkGitHubUpdate() {
+async function checkGitHubUpdate({ silent = false } = {}) {
   const btn = $("#btn-check-update");
   const box = $("#update-result-box");
-  if (!btn || !box) return;
-  btn.disabled = true;
-  const orig = btn.textContent;
-  btn.textContent = state.lang === "ar" ? "جارٍ البحث..." : "Checking...";
+  if (!silent && (!btn || !box)) return;
+  let orig = "";
+  if (!silent && btn) {
+    btn.disabled = true;
+    orig = btn.textContent;
+    btn.textContent = state.lang === "ar" ? "جارٍ البحث..." : "Checking...";
+  }
   try {
     const repo = $("#set-github-repo")?.value?.trim() || "MohammedXAbdo/synology-sql-backup";
     const res = await api("/api/system/update/check", {
@@ -1437,20 +1533,27 @@ async function checkGitHubUpdate() {
     state.lastCheck = res;
     renderUpdateCheck(res);
     if ($("#update-progress-wrap")) $("#update-progress-wrap").hidden = true;
+    if ($("#pkg-source-url")) {
+      $("#pkg-source-url").value = computePackageSourceURL(res.repo || repo, state.updateArch);
+    }
   } catch (err) {
-    box.hidden = false;
-    box.className = "update-box err";
-    $("#upd-result-title").textContent = state.lang === "ar" ? "تعذّر فحص التحديثات" : "Update check failed";
-    $("#upd-result-badge").className = "badge badge-err";
-    $("#upd-result-badge").textContent = "ERROR";
-    $("#upd-result-meta").textContent = err.message;
-    $("#upd-result-notes").hidden = true;
-    $("#btn-apply-update").hidden = true;
-    $("#link-download-spk").hidden = true;
-    $("#link-release-page").hidden = true;
+    if (!silent && box) {
+      box.hidden = false;
+      box.className = "update-box err";
+      $("#upd-result-title").textContent = state.lang === "ar" ? "تعذّر فحص التحديثات" : "Update check failed";
+      $("#upd-result-badge").className = "badge badge-err";
+      $("#upd-result-badge").textContent = "ERROR";
+      $("#upd-result-meta").textContent = err.message;
+      $("#upd-result-notes").hidden = true;
+      $("#btn-apply-update").hidden = true;
+      $("#link-download-spk").hidden = true;
+      $("#link-release-page").hidden = true;
+    }
   } finally {
-    btn.disabled = false;
-    btn.textContent = orig;
+    if (!silent && btn) {
+      btn.disabled = false;
+      btn.textContent = orig;
+    }
   }
 }
 
@@ -1813,10 +1916,9 @@ function wireEvents() {
     } catch (err) { showToast(err.message, true); }
   });
   $("#btn-copy-logs").addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(state.currentJobRawLogs || "");
-      showToast(state.lang === "ar" ? "تم نسخ السجل" : "Log copied to clipboard");
-    } catch { showToast("Copy failed", true); }
+    const ok = await copyTextWithFallback(state.currentJobRawLogs || "");
+    if (ok) showToast(state.lang === "ar" ? "تم نسخ السجل" : "Log copied to clipboard");
+    else showToast(t("copy_failed_short"), true);
   });
   $("#btn-cancel-job").addEventListener("click", async () => {
     if (!state.currentJobId) return;
@@ -1826,13 +1928,42 @@ function wireEvents() {
     } catch (err) { showToast(err.message, true); }
   });
 
+  // Declarative copy buttons (Invoker Commands with click fallback per Modern Web Guidance)
+  if ("CommandEvent" in window) {
+    document.addEventListener("command", (event) => {
+      if (event.command === "--copy" && event.source && event.target) {
+        runCopyCommand(event.source, event.target);
+      }
+    }, true);
+  } else {
+    document.addEventListener("click", (event) => {
+      if (event.defaultPrevented) return;
+      const button = event.target.closest('button[command="--copy"]');
+      if (!button) return;
+      const target = document.getElementById(button.getAttribute("commandfor"));
+      if (target) runCopyCommand(button, target);
+    });
+  }
+
   // Settings & GitHub Update
   ["#smtp-enabled", "#tg-enabled", "#wh-enabled"].forEach((s) => $(s)?.addEventListener("change", syncSettingsFormState));
-  $("#btn-sidebar-update")?.addEventListener("click", async () => {
+  const openUpdatePanel = () => {
     setView("settings");
-    await checkGitHubUpdate();
+    requestAnimationFrame(() => {
+      $("#panel-update")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  };
+  $("#topbar-update-pill")?.addEventListener("click", openUpdatePanel);
+  $("#btn-sidebar-update")?.addEventListener("click", async () => {
+    openUpdatePanel();
+    await checkGitHubUpdate({ silent: false });
   });
-  $("#btn-check-update")?.addEventListener("click", checkGitHubUpdate);
+  $("#set-github-repo")?.addEventListener("input", (e) => {
+    if ($("#pkg-source-url")) {
+      $("#pkg-source-url").value = computePackageSourceURL(e.target.value, state.updateArch);
+    }
+  });
+  $("#btn-check-update")?.addEventListener("click", () => checkGitHubUpdate({ silent: false }));
   $("#btn-apply-update")?.addEventListener("click", applyGitHubUpdate);
 
   $("#settings-form").addEventListener("submit", async (e) => {
@@ -1942,9 +2073,14 @@ applyTheme();
 applyLang();
 wireEvents();
 loadOverview();
-loadUpdateStatus();
+loadUpdateStatus({ autoCheck: true });
 setInterval(() => {
   if (document.visibilityState === "visible" && (state.view === "overview" || state.view === "activity")) {
     refreshCurrentView();
   }
 }, 5000);
+setInterval(() => {
+  if (document.visibilityState === "visible") {
+    loadUpdateStatus({ autoCheck: true });
+  }
+}, 30 * 60 * 1000);

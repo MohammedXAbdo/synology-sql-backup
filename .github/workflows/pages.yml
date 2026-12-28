@@ -1,0 +1,73 @@
+name: Pages
+
+on:
+  workflow_run:
+    workflows: ["Release"]
+    types: [completed]
+  workflow_dispatch:
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+jobs:
+  deploy-catalog:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve latest published release and download SPK assets
+        id: rel
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          META="$(gh release view --json tagName,assets)"
+          TAG="$(echo "${META}" | jq -r '.tagName')"
+          X86_ASSET="$(echo "${META}" | jq -r '.assets[].name' | grep -E '^SynoSQLBackup_x86_64_[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?\.spk$' | head -n 1)"
+          if [ -z "${TAG}" ] || [ -z "${X86_ASSET}" ]; then
+            echo "Could not resolve latest release tag or x86_64 SPK asset" >&2
+            exit 1
+          fi
+          SPK_VER="$(echo "${X86_ASSET}" | sed -E 's/^SynoSQLBackup_x86_64_([0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?)\.spk$/\1/')"
+          mkdir -p dist
+          gh release download "${TAG}" --pattern "SynoSQLBackup_*.spk" --dir dist --clobber
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "spk_version=${SPK_VER}" >> "$GITHUB_OUTPUT"
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build Synology DSM 7 Package Source catalog
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+          SPK_VER: ${{ steps.rel.outputs.spk_version }}
+          BASE_URL: ${{ steps.pages.outputs.base_url }}
+        run: |
+          python3 scripts/build-catalog.py \
+            --version "${SPK_VER}" \
+            --tag "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --base-url "${BASE_URL}" \
+            --dist dist \
+            --output _site
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

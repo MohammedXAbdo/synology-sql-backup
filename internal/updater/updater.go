@@ -80,10 +80,11 @@ type Manager struct {
 	dlClient     *http.Client
 	restartDelay time.Duration
 
-	mu        sync.Mutex
-	lastCheck *CheckResult
-	status    ApplyStatus
-	lastSPK   string
+	mu         sync.Mutex
+	lastCheck  *CheckResult
+	status     ApplyStatus
+	lastSPK    string
+	bgChecking bool
 }
 
 // NewManager creates an updater Manager storing staged updates inside dataDir/updates.
@@ -126,6 +127,29 @@ func ValidateRepo(repo string) (string, error) {
 		return "", fmt.Errorf("invalid GitHub repository %q (expected owner/repo)", repo)
 	}
 	return r, nil
+}
+
+// PackageSourceSiteURL returns the GitHub Pages base URL hosting the DSM 7 Package Source for repo.
+func PackageSourceSiteURL(repo string) string {
+	clean, err := ValidateRepo(repo)
+	if err != nil {
+		clean = DefaultRepo
+	}
+	parts := strings.SplitN(clean, "/", 2)
+	if len(parts) != 2 {
+		parts = strings.SplitN(DefaultRepo, "/", 2)
+	}
+	return fmt.Sprintf("https://%s.github.io/%s/", strings.ToLower(parts[0]), parts[1])
+}
+
+// PackageSourceURL returns the architecture-specific Synology DSM 7 Package Source index.json URL.
+func PackageSourceURL(repo, arch string) string {
+	key := "x86_64"
+	switch strings.ToLower(strings.TrimSpace(arch)) {
+	case "aarch64", "arm64":
+		key = "aarch64"
+	}
+	return PackageSourceSiteURL(repo) + key + "/index.json"
 }
 
 // CompareVersions compares two versions in X.Y.Z or X.Y.Z-NNNN format (optional leading v).
@@ -247,6 +271,94 @@ func (m *Manager) setStatus(fn func(s *ApplyStatus)) {
 	fn(&m.status)
 	m.status.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
 	m.mu.Unlock()
+}
+
+// LastCheckAge returns the elapsed time since the last completed check, or -1 if none.
+func (m *Manager) LastCheckAge() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.lastCheck == nil || m.lastCheck.CheckedAt == "" {
+		return -1
+	}
+	t, err := time.Parse(time.RFC3339, m.lastCheck.CheckedAt)
+	if err != nil {
+		return -1
+	}
+	return time.Since(t)
+}
+
+// TriggerBackgroundCheck starts a silent GitHub update check in the background if none is running
+// and the cached check for repo is older than maxAge. Returns true if a check goroutine was launched.
+func (m *Manager) TriggerBackgroundCheck(repo string, maxAge time.Duration) bool {
+	cleanRepo, err := ValidateRepo(repo)
+	if err != nil {
+		cleanRepo = DefaultRepo
+	}
+	m.mu.Lock()
+	applying := m.status.State == "checking" || m.status.State == "downloading" ||
+		m.status.State == "verifying" || m.status.State == "restarting"
+	if applying || m.bgChecking {
+		m.mu.Unlock()
+		return false
+	}
+	if m.lastCheck != nil && strings.EqualFold(m.lastCheck.Repo, cleanRepo) && m.lastCheck.CheckedAt != "" && maxAge > 0 {
+		if ts, err := time.Parse(time.RFC3339, m.lastCheck.CheckedAt); err == nil && time.Since(ts) < maxAge {
+			m.mu.Unlock()
+			return false
+		}
+	}
+	m.bgChecking = true
+	m.mu.Unlock()
+
+	go func() {
+		defer func() {
+			m.mu.Lock()
+			m.bgChecking = false
+			m.mu.Unlock()
+		}()
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		_, _ = m.CheckLatest(ctx, cleanRepo)
+	}()
+	return true
+}
+
+// StartAutoCheck periodically triggers silent update checks until ctx is canceled.
+func (m *Manager) StartAutoCheck(ctx context.Context, initialDelay, interval time.Duration, repoFn func() string) {
+	if initialDelay <= 0 {
+		initialDelay = 5 * time.Second
+	}
+	if interval <= 0 {
+		interval = 6 * time.Hour
+	}
+	getRepo := func() string {
+		if repoFn != nil {
+			if r := strings.TrimSpace(repoFn()); r != "" {
+				return r
+			}
+		}
+		return DefaultRepo
+	}
+
+	timer := time.NewTimer(initialDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+		m.TriggerBackgroundCheck(getRepo(), interval/2)
+	}
+
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			m.TriggerBackgroundCheck(getRepo(), interval/2)
+		}
+	}
 }
 
 // CheckLatest queries GitHub Releases API for the latest published release of repo.

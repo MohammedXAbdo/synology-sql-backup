@@ -1311,10 +1311,20 @@ func (s *Server) effectiveGitHubRepo() string {
 }
 
 func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	arch := updater.CurrentArchKey()
+	repo := s.effectiveGitHubRepo()
+	if s.updater != nil && r.URL.Query().Get("auto") == "1" {
+		s.updater.TriggerBackgroundCheck(repo, 30*time.Minute)
+	}
 	resp := map[string]any{
-		"current_version": s.version,
-		"arch":            updater.CurrentArchKey(),
-		"github_repo":     s.effectiveGitHubRepo(),
+		"current_version":         s.version,
+		"arch":                    arch,
+		"github_repo":             repo,
+		"package_source_url":      updater.PackageSourceURL(repo, arch),
+		"package_source_x86_url":  updater.PackageSourceURL(repo, "x86_64"),
+		"package_source_arm_url":  updater.PackageSourceURL(repo, "aarch64"),
+		"package_source_site_url": updater.PackageSourceSiteURL(repo),
+		"auto_check_enabled":      true,
 	}
 	if s.updater != nil {
 		resp["last_check"] = s.updater.LastCheck()

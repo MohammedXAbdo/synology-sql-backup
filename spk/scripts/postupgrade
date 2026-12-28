@@ -8,7 +8,11 @@ if [ -r "${PKG_ETC}/config" ]; then
     . "${PKG_ETC}/config"
     PORT="${SYNOSQL_PORT:-9850}"
 fi
+chmod 0755 "${PKG_DIR}/bin/synosqlbackup" 2>/dev/null || true
 if [ -f "${PKG_DIR}/ui/config" ]; then
     sed -i "s/@PORT@/${PORT}/g" "${PKG_DIR}/ui/config" 2>/dev/null || true
+fi
+if [ -f "${PKG_DIR}/ui/synosqlbackup.sc" ]; then
+    sed -i "s/9850/${PORT}/g" "${PKG_DIR}/ui/synosqlbackup.sc" 2>/dev/null || true
 fi
 exit 0

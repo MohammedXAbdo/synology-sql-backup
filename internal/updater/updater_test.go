@@ -208,3 +208,77 @@ func TestCheckAndApplyEndToEnd(t *testing.T) {
 		t.Fatal("expected StartApply to fail when backup/restore job is running")
 	}
 }
+
+func TestPackageSourceURLs(t *testing.T) {
+	if got := PackageSourceSiteURL("MohammedXAbdo/synology-sql-backup"); got != "https://mohammedxabdo.github.io/synology-sql-backup/" {
+		t.Fatalf("site url=%q", got)
+	}
+	if got := PackageSourceURL("MohammedXAbdo/synology-sql-backup", "amd64"); got != "https://mohammedxabdo.github.io/synology-sql-backup/x86_64/index.json" {
+		t.Fatalf("x86 url=%q", got)
+	}
+	if got := PackageSourceURL("MohammedXAbdo/synology-sql-backup", "arm64"); got != "https://mohammedxabdo.github.io/synology-sql-backup/aarch64/index.json" {
+		t.Fatalf("arm64 url=%q", got)
+	}
+	if got := PackageSourceURL("bad/../repo", "aarch64"); got != "https://mohammedxabdo.github.io/synology-sql-backup/aarch64/index.json" {
+		t.Fatalf("fallback url=%q", got)
+	}
+}
+
+func TestBackgroundAutoCheck(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"tag_name":     "v1.5.1",
+			"html_url":     "https://example.com/releases/v1.5.1",
+			"published_at": "2026-12-28T10:00:00Z",
+			"assets": []map[string]any{
+				{
+					"name":                 fmt.Sprintf("SynoSQLBackup_%s_1.5.1-0001.spk", CurrentArchKey()),
+					"size":                 1234,
+					"browser_download_url": "https://example.com/download.spk",
+				},
+			},
+		})
+	}))
+	defer srv.Close()
+
+	m := NewManager(t.TempDir(), "1.5.0-0001", nil, nil)
+	m.apiBaseURL = srv.URL
+
+	if age := m.LastCheckAge(); age != -1 {
+		t.Fatalf("expected initial LastCheckAge=-1, got %v", age)
+	}
+	if started := m.TriggerBackgroundCheck(DefaultRepo, 30*time.Minute); !started {
+		t.Fatal("expected first background check to start")
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if lc := m.LastCheck(); lc != nil && lc.LatestVersion == "1.5.1-0001" {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	lc := m.LastCheck()
+	if lc == nil || !lc.UpdateAvailable || lc.LatestVersion != "1.5.1-0001" {
+		t.Fatalf("unexpected LastCheck after background check: %+v", lc)
+	}
+	if age := m.LastCheckAge(); age < 0 {
+		t.Fatalf("expected non-negative LastCheckAge, got %v", age)
+	}
+	if started := m.TriggerBackgroundCheck(DefaultRepo, 30*time.Minute); started {
+		t.Fatal("expected background check within maxAge to be skipped")
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		m.StartAutoCheck(ctx, 10*time.Millisecond, 25*time.Millisecond, func() string { return DefaultRepo })
+		close(done)
+	}()
+	time.Sleep(35 * time.Millisecond)
+	cancel()
+	<-done
+}
+

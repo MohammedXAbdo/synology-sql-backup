@@ -77,7 +77,18 @@ jobs:
 
           ---
 
-          ## خطوات التثبيت على Synology DSM 7 | Manual Install
+          ## الطريقة 1 (مستوصى بها): التحديث التلقائي داخل Synology Package Center
+
+          أضف الرابط المناسب لجهازك مرة واحدة من: **Package Center** ← **Settings** ← **General** (**Any publisher**) ← **Package Sources** ← **Add**:
+
+          - **Intel / AMD (\`x86_64\`):** \`https://mohammedxabdo.github.io/synology-sql-backup/x86_64/index.json\`
+          - **ARM64 (\`aarch64\`):** \`https://mohammedxabdo.github.io/synology-sql-backup/aarch64/index.json\`
+
+          بعد الإضافة ستظهر التحديثات وزر **Update** تلقائياً داخل Package Center مباشرة.
+
+          ---
+
+          ## الطريقة 2: التثبيت اليدوي على Synology DSM 7 | Manual Install
 
           1. نزّل ملف \`.spk\` المطابق لمعالج جهاز Synology من الأعلى.
           2. افتح **Package Center** ← **Settings** ← **General** ← اختر **Any publisher**.
@@ -91,6 +102,7 @@ jobs:
 
           ## أبرز المزايا | Highlights
 
+          - **مستودع حزم Synology Package Source + فحص تلقائي:** تحديثات تظهر تلقائياً داخل **DSM Package Center**، بالإضافة إلى فحص تلقائي في الخلفية وإشعار تحديث داخل واجهة التطبيق.
           - **نسخ المهام (Clone Task):** زر نسخ مباشر بجانب كل مهمة وكذلك من داخل نافذة تعديل المهمة لإنشاء مهمة جديدة بنفس الإعدادات مع الحفاظ على مفتاح التشفير المحفوظ.
           - **تحديث تلقائي من GitHub:** فحص التحديثات وسحب ملف \`.spk\` وتثبيته وإعادة تشغيل الخدمة بنقرة واحدة مع التحقق من SHA-256.
           - **خطوط Google Fonts مدمجة أوفلاين:** خط **Cairo** العربي/اللاتيني و **JetBrains Mono** للسجلات والأوامر بدون اتصال بالإنترنت.

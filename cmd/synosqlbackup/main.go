@@ -73,6 +73,16 @@ func main() {
 		}
 	})
 
+	go upd.StartAutoCheck(ctx, 5*time.Second, 6*time.Hour, func() string {
+		var repo string
+		if ok, _ := store.GetSetting("github_repo", &repo); ok && repo != "" {
+			if clean, err := updater.ValidateRepo(repo); err == nil {
+				return clean
+			}
+		}
+		return updater.DefaultRepo
+	})
+
 	webSrv := web.NewServer(store, vault, manager, notifier, upd, cfg.Version)
 	httpSrv = &http.Server{
 		Addr:              cfg.ListenAddr,

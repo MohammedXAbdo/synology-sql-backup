@@ -87,7 +87,7 @@
       <div class="sidebar-footer">
         <div class="pkg-meta">
           <span class="pkg-chip">DSM 7 SPK</span>
-          <span id="app-version" class="tabular">v1.4.0-0001</span>
+          <span id="app-version" class="tabular">v1.5.0-0001</span>
         </div>
         <button type="button" id="btn-sidebar-update" class="sidebar-update-btn">
           <span id="update-dot" class="update-dot" hidden aria-hidden="true"></span>
@@ -117,6 +117,8 @@
             <span id="global-live-text" class="truncate">—</span>
             <strong id="global-live-pct" class="tabular">0%</strong>
           </button>
+
+          <button type="button" id="topbar-update-pill" class="btn btn-primary btn-sm update-pill" hidden></button>
 
           <div class="cmd-toggles">
             <button type="button" id="btn-theme" class="btn btn-ghost btn-sm" title="Theme">
@@ -400,7 +402,23 @@
               <h2 data-i18n="set_update_title">تحديث البرنامج من GitHub</h2>
               <div class="update-header-meta">
                 <span class="muted" data-i18n="upd_current_lbl">الإصدار المثبت حالياً:</span>
-                <span class="badge badge-brand tabular" dir="ltr" id="upd-current-badge">v1.4.0-0001 · x86_64</span>
+                <div class="update-header-badges">
+                  <span class="badge badge-ok" data-i18n="auto_check_badge">فحص تلقائي مفعّل</span>
+                  <span class="badge badge-brand tabular" dir="ltr" id="upd-current-badge">v1.5.0-0001 · x86_64</span>
+                </div>
+              </div>
+              <div class="pkg-source-box">
+                <strong data-i18n="pkg_src_title">ربط مركز الحزم (Synology Package Center)</strong>
+                <p class="muted field-note" data-i18n="pkg_src_hint">أضف هذا الرابط مرة واحدة في Package Center ← Settings ← Package Sources لتظهر التحديثات تلقائياً داخل DSM:</p>
+                <div class="copy-url-row">
+                  <input type="url" id="pkg-source-url" dir="ltr" readonly spellcheck="false" value="https://mohammedxabdo.github.io/synology-sql-backup/x86_64/index.json" aria-label="Synology Package Source URL">
+                  <span class="copy-wrap">
+                    <button type="button" id="btn-copy-pkg-url" class="btn btn-secondary btn-sm copy-button" command="--copy" commandfor="pkg-source-url">
+                      <span data-i18n="btn_copy_url">نسخ الرابط</span>
+                    </button>
+                    <span class="copy-tip" role="status"></span>
+                  </span>
+                </div>
               </div>
               <label class="field">
                 <span data-i18n="upd_repo_lbl">مستودع GitHub (owner/repo)</span>

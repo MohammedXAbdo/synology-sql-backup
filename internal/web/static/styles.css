@@ -522,6 +522,32 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
 .channel-fields.is-disabled { opacity: 0.62; }
 
 .update-header-meta { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.update-header-badges { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.update-pill { white-space: nowrap; }
+.pkg-source-box {
+  display: grid; gap: 8px; padding: 12px 14px;
+  border: 1px solid var(--border); border-radius: var(--radius);
+  background: var(--thead);
+}
+.pkg-source-box > strong { font-size: 0.84375rem; font-weight: 700; color: var(--text); }
+.copy-url-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.copy-url-row input[type="url"] {
+  flex: 1 1 260px; font-family: var(--mono); font-size: 0.78125rem;
+  min-block-size: 34px; background: var(--panel);
+}
+.copy-wrap { position: relative; display: inline-flex; align-items: center; flex: none; }
+.copy-button { min-inline-size: 24px; min-block-size: 34px; gap: 6px; }
+.copy-tip {
+  position: absolute; inset-block-end: calc(100% + 6px); inset-inline-end: 0;
+  padding: 3px 8px; border-radius: var(--radius);
+  background: var(--text); color: var(--panel);
+  font-size: 0.71875rem; font-weight: 600; white-space: nowrap;
+  opacity: 0; pointer-events: none; transition: opacity 0.18s ease;
+  z-index: 20;
+}
+.copy-button[data-copied] + .copy-tip,
+.copy-button[data-failed] + .copy-tip { opacity: 1; }
+.copy-button[data-failed] + .copy-tip { background: var(--err); color: #fff; }
 .update-box {
   display: grid; gap: 10px; padding: 12px 14px;
   border: 1px solid var(--border); border-inline-start: 4px solid var(--brand);
