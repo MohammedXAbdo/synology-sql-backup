@@ -17,6 +17,8 @@ const state = {
   elapsedTimer: null,
   activeJobId: null,
   taskServerDBs: [],
+  taskSourceHasEncKey: false,
+  taskSourceName: "",
   updateTimer: null,
   updateArch: "",
   lastCheck: null,
@@ -124,6 +126,19 @@ function applyLang() {
   if (VIEW_ICONS[state.view]) $("#page-icon").innerHTML = VIEW_ICONS[state.view];
   const recSearch = $("#rec-search-input");
   if (recSearch) recSearch.placeholder = state.lang === "ar" ? "بحث باسم القاعدة أو السيرفر..." : "Search database or server...";
+  const dlgTask = $("#dlg-task");
+  if (dlgTask && dlgTask.open) {
+    const isEdit = !!$("#tsk-id").value;
+    const isClone = !isEdit && !!$("#tsk-source-id").value;
+    $("#dlg-task-title").textContent = isClone ? t("dlg_task_clone_title") : isEdit ? t("dlg_task_edit_title") : t("dlg_task_title");
+    $("#btn-submit-task").textContent = isClone ? t("btn_save_cloned_task") : t("btn_save_task");
+    if (isClone && state.taskSourceName) {
+      $("#tsk-clone-banner").textContent = state.lang === "ar"
+        ? `تم نسخ الإعدادات من المهمة "${state.taskSourceName}" — عدّل الاسم أو الإعدادات ثم اضغط "${t("btn_save_cloned_task")}".`
+        : `Settings copied from "${state.taskSourceName}" — adjust the name or options, then click "${t("btn_save_cloned_task")}".`;
+    }
+    syncTaskFormState();
+  }
   updateThemeButton();
 }
 
@@ -434,6 +449,20 @@ function dayLabel(dayIdx) {
   return state.lang === "ar" ? shortAr[i] : shortEn[i];
 }
 
+function buildUniqueCloneName(rawName) {
+  const base = String(rawName || "").trim();
+  const stem = base.replace(/(?:\s*-\s*نسخة(?:\s+\d+)?|\s*\(Copy(?:\s+\d+)?\))$/i, "").trim() || base;
+  const used = new Set((state.tasks || []).map((tk) => String(tk.name || "").trim().toLowerCase()));
+  const suffix = state.lang === "ar" ? " - نسخة" : " (Copy)";
+  let candidate = `${stem}${suffix}`;
+  if (!used.has(candidate.toLowerCase())) return candidate;
+  for (let i = 2; i < 1000; i++) {
+    candidate = `${stem}${suffix} ${i}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+  return `${stem}${suffix} ${Date.now()}`;
+}
+
 // ---------- Tasks (Protection Policy Table) ----------
 async function loadTasks() {
   const [td, sd] = await Promise.all([api("/api/tasks"), api("/api/servers")]);
@@ -509,6 +538,7 @@ async function loadTasks() {
         </div>
         <div class="row-actions">
           <button type="button" class="btn btn-secondary btn-sm" data-act="edit-task" data-id="${tk.id}">${t("edit")}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="clone-task" data-id="${tk.id}" title="${esc(t("clone_task_tip"))}">${t("clone_task")}</button>
           <button type="button" class="btn btn-danger btn-sm" data-act="del-task" data-id="${tk.id}">${t("del")}</button>
         </div>
       </td>
@@ -524,7 +554,7 @@ async function loadTasks() {
     </tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-async function openTaskDialog(existing = null) {
+async function openTaskDialog(existing = null, opts = {}) {
   if (!state.servers.length) {
     const sd = await api("/api/servers");
     state.servers = sd.servers || [];
@@ -533,14 +563,34 @@ async function openTaskDialog(existing = null) {
     showToast(state.lang === "ar" ? "أضف سيرفر أولاً قبل إنشاء مهمة." : "Add a server first before creating a task.", true);
     return;
   }
+  const isClone = !!(existing && opts.clone);
+  const isEdit = !!(existing && !isClone);
+
   $("#form-task").reset();
-  $("#tsk-id").value = existing ? existing.id : "";
-  $("#dlg-task-title").textContent = existing ? t("dlg_task_edit_title") : t("dlg_task_title");
+  $("#tsk-id").value = isEdit ? existing.id : "";
+  $("#tsk-source-id").value = isClone ? existing.id : "";
+  state.taskSourceHasEncKey = !!(existing && existing.has_encryption_key);
+  state.taskSourceName = existing ? (existing.name || "") : "";
+
+  $("#dlg-task-title").textContent = isClone ? t("dlg_task_clone_title") : isEdit ? t("dlg_task_edit_title") : t("dlg_task_title");
+  $("#btn-submit-task").textContent = isClone ? t("btn_save_cloned_task") : t("btn_save_task");
+  $("#btn-clone-from-edit").hidden = !isEdit;
+  const cloneBanner = $("#tsk-clone-banner");
+  if (isClone) {
+    cloneBanner.textContent = state.lang === "ar"
+      ? `تم نسخ الإعدادات من المهمة "${existing.name}" — عدّل الاسم أو الإعدادات ثم اضغط "${t("btn_save_cloned_task")}".`
+      : `Settings copied from "${existing.name}" — adjust the name or options, then click "${t("btn_save_cloned_task")}".`;
+    cloneBanner.hidden = false;
+  } else {
+    cloneBanner.hidden = true;
+    cloneBanner.textContent = "";
+  }
+
   $("#tsk-server").innerHTML = state.servers.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.sql_version_name || "SQL")})</option>`).join("");
   $("#tsk-enabled").disabled = false;
 
   if (existing) {
-    $("#tsk-name").value = existing.name || "";
+    $("#tsk-name").value = isClone ? buildUniqueCloneName(existing.name) : (existing.name || "");
     $("#tsk-server").value = existing.server_id;
     const selRadio = document.querySelector(`input[name="db_sel"][value="${existing.database_selection || "selected"}"]`);
     if (selRadio) selRadio.checked = true;
@@ -577,6 +627,10 @@ async function openTaskDialog(existing = null) {
 
   await loadTaskServerDBs(existing ? existing.selected_databases : null);
   $("#dlg-task").showModal();
+  if (isClone) {
+    $("#tsk-name").focus();
+    $("#tsk-name").select();
+  }
 }
 
 async function loadTaskServerDBs(preselected = null) {
@@ -739,6 +793,22 @@ function syncTaskFormState() {
   // 6. Encryption passphrase visibility & retention row visibility
   const encOn = $("#tsk-enc-en").checked;
   $("#tsk-enc-pass-wrap").hidden = !encOn;
+  const encHint = $("#tsk-enc-pass-hint");
+  if (encHint) {
+    if (encOn && state.taskSourceHasEncKey) {
+      if ($("#tsk-id").value) {
+        encHint.textContent = t("tsk_enc_keep_hint");
+        encHint.hidden = false;
+      } else if ($("#tsk-source-id").value) {
+        encHint.textContent = t("tsk_enc_clone_hint");
+        encHint.hidden = false;
+      } else {
+        encHint.hidden = true;
+      }
+    } else {
+      encHint.hidden = true;
+    }
+  }
   const isGfs = $("#tsk-ret-mode").value === "gfs";
   $("#ret-chains-row").hidden = isGfs;
   $("#ret-gfs-row").hidden = !isGfs;
@@ -1595,13 +1665,41 @@ function wireEvents() {
     }
   });
 
+  $("#btn-clone-from-edit").addEventListener("click", () => {
+    const srcId = $("#tsk-id").value;
+    if (!srcId) return;
+    const origName = state.taskSourceName || $("#tsk-name").value.trim();
+    $("#tsk-id").value = "";
+    $("#tsk-source-id").value = srcId;
+    $("#tsk-name").value = buildUniqueCloneName($("#tsk-name").value.trim() || origName);
+    $("#dlg-task-title").textContent = t("dlg_task_clone_title");
+    $("#btn-submit-task").textContent = t("btn_save_cloned_task");
+    $("#btn-clone-from-edit").hidden = true;
+    const cloneBanner = $("#tsk-clone-banner");
+    cloneBanner.textContent = state.lang === "ar"
+      ? `تم نسخ الإعدادات من المهمة "${origName}" — عدّل الاسم أو الإعدادات ثم اضغط "${t("btn_save_cloned_task")}".`
+      : `Settings copied from "${origName}" — adjust the name or options, then click "${t("btn_save_cloned_task")}".`;
+    cloneBanner.hidden = false;
+    syncTaskFormState();
+    $("#tsk-name").focus();
+    $("#tsk-name").select();
+  });
+
   $("#form-task").addEventListener("submit", async (e) => {
     e.preventDefault();
     const editId = $("#tsk-id").value;
+    const sourceTaskId = !editId ? ($("#tsk-source-id").value || "") : "";
     const selMode = document.querySelector('input[name="db_sel"]:checked')?.value || "selected";
     const selectedDBs = $$(".tsk-db-cb:checked").map((cb) => cb.value);
     if (selMode === "selected" && !selectedDBs.length) {
       showToast(state.lang === "ar" ? "يرجى اختيار قاعدة بيانات واحدة على الأقل" : "Select at least one database", true);
+      return;
+    }
+    const encEnabled = $("#tsk-enc-en").checked;
+    const encPass = $("#tsk-enc-pass").value;
+    if (encEnabled && !encPass && !state.taskSourceHasEncKey) {
+      showToast(state.lang === "ar" ? "يرجى إدخال كلمة مرور التشفير" : "Enter an encryption passphrase", true);
+      $("#tsk-enc-pass").focus();
       return;
     }
     const fullMode = $("#tsk-full-mode").value;
@@ -1628,8 +1726,9 @@ function wireEvents() {
       verify_only: $("#tsk-verify").checked,
       copy_only: copyOnly,
       compression_mode: $("#tsk-compression").value,
-      encryption_enabled: $("#tsk-enc-en").checked,
-      encryption_passphrase: $("#tsk-enc-pass").value,
+      encryption_enabled: encEnabled,
+      encryption_passphrase: encPass,
+      source_task_id: sourceTaskId || undefined,
       retention_mode: $("#tsk-ret-mode").value,
       retention_chains: Number($("#tsk-ret-chains").value || 7),
       retention_daily: Number($("#tsk-ret-daily").value || 7),
@@ -1644,7 +1743,11 @@ function wireEvents() {
         body: JSON.stringify(payload),
       });
       $("#dlg-task").close();
-      showToast(state.lang === "ar" ? "تم حفظ المهمة بنجاح" : "Backup task saved");
+      if (sourceTaskId) {
+        showToast(state.lang === "ar" ? "تم إنشاء نسخة جديدة من المهمة بنجاح" : "Cloned backup task created");
+      } else {
+        showToast(state.lang === "ar" ? "تم حفظ المهمة بنجاح" : "Backup task saved");
+      }
       await loadTasks();
     } catch (err) { showToast(err.message, true); }
   });
@@ -1805,6 +1908,9 @@ function wireEvents() {
       } else if (act === "edit-task") {
         const tk = state.tasks.find((x) => x.id === id);
         if (tk) openTaskDialog(tk);
+      } else if (act === "clone-task") {
+        const tk = state.tasks.find((x) => x.id === id);
+        if (tk) openTaskDialog(tk, { clone: true });
       } else if (act === "run") {
         const res = await api(`/api/tasks/${id}/run`, { method: "POST", body: JSON.stringify({ backup_type: btn.dataset.btype }) });
         if (res.already_running) {

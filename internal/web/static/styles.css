@@ -552,6 +552,7 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
 .alert-box.ok { background: var(--ok-soft); border-color: var(--ok); color: var(--ok-text); }
 .alert-box.warn { background: var(--warn-soft); border-color: var(--warn); color: var(--warn-text); }
 .alert-box.err { background: var(--err-soft); border-color: var(--err); color: var(--err-text); }
+.alert-box.clone-banner { background: var(--brand-soft); border-color: var(--brand); color: var(--text); font-weight: 600; }
 
 /* ---------- Segmented filter ---------- */
 .filter-pills { display: inline-flex; border: 1px solid var(--border-2); border-radius: var(--radius); overflow: hidden; background: var(--panel); }
@@ -607,7 +608,8 @@ dialog {
   box-shadow: 0 20px 60px rgb(0 0 0 / .35);
 }
 dialog:not([open]) { display: none; }
-dialog::backdrop { background: rgb(15 20 27 / .55); }
+dialog:modal { overscroll-behavior: contain; }
+dialog::backdrop { background: rgb(15 20 27 / .55); overflow: hidden; overscroll-behavior: contain; }
 .dialog-inner { display: flex; flex-direction: column; max-block-size: 92dvh; }
 dialog:has(.dialog-lg) { inline-size: min(920px, 95vw); }
 .dialog-head {

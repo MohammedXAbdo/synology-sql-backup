@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-1.3.0-0001}"
+VERSION="${VERSION:-1.4.0-0001}"
 SPK_X86="${ROOT}/dist/SynoSQLBackup_x86_64_${VERSION}.spk"
 SPK_ARM="${ROOT}/dist/SynoSQLBackup_aarch64_${VERSION}.spk"
 
@@ -109,6 +109,16 @@ TASK_ID="$(curl -fsS -X POST "http://127.0.0.1:19850/api/tasks" \
     -H "Content-Type: application/json" \
     -d "{\"name\":\"SmokeTest\",\"server_id\":\"${SRV_ID}\",\"database_selection\":\"selected\",\"selected_databases\":[\"ERP_Production\"],\"enabled\":true,\"checksum\":true,\"verify_only\":true,\"compression_mode\":\"auto_smart\",\"encryption_enabled\":true,\"encryption_passphrase\":\"SmokeSecret#2025\",\"retention_mode\":\"chains\",\"retention_chains\":3}" \
     | python3 -c 'import sys,json; print(json.load(sys.stdin)["task"]["id"])')"
+
+CLONE_CHECK="$(curl -fsS -X POST "http://127.0.0.1:19850/api/tasks/${TASK_ID}/clone" \
+    | python3 -c 'import sys,json; t=json.load(sys.stdin)["task"]; print(t["id"]+"|"+t["name"]+"|"+str(t["has_encryption_key"]))')"
+CLONE_ID="${CLONE_CHECK%%|*}"
+CLONE_REST="${CLONE_CHECK#*|}"
+CLONE_NAME="${CLONE_REST%%|*}"
+CLONE_KEY="${CLONE_REST#*|}"
+[ -n "${CLONE_ID}" ] && [ "${CLONE_ID}" != "${TASK_ID}" ] && [ "${CLONE_NAME}" = "SmokeTest (Copy)" ] && [ "${CLONE_KEY}" = "True" ] \
+    || { echo "Task clone check failed: ${CLONE_CHECK} (src=${TASK_ID})" >&2; exit 1; }
+echo "    OK POST /api/tasks/{id}/clone (${CLONE_NAME}, key preserved)"
 
 JOB_ID="$(curl -fsS -X POST "http://127.0.0.1:19850/api/tasks/${TASK_ID}/run" \
     -H "Content-Type: application/json" -d '{"backup_type":"FULL"}' \

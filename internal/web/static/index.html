@@ -87,7 +87,7 @@
       <div class="sidebar-footer">
         <div class="pkg-meta">
           <span class="pkg-chip">DSM 7 SPK</span>
-          <span id="app-version" class="tabular">v1.3.0-0001</span>
+          <span id="app-version" class="tabular">v1.4.0-0001</span>
         </div>
         <button type="button" id="btn-sidebar-update" class="sidebar-update-btn">
           <span id="update-dot" class="update-dot" hidden aria-hidden="true"></span>
@@ -400,7 +400,7 @@
               <h2 data-i18n="set_update_title">تحديث البرنامج من GitHub</h2>
               <div class="update-header-meta">
                 <span class="muted" data-i18n="upd_current_lbl">الإصدار المثبت حالياً:</span>
-                <span class="badge badge-brand tabular" dir="ltr" id="upd-current-badge">v1.3.0-0001 · x86_64</span>
+                <span class="badge badge-brand tabular" dir="ltr" id="upd-current-badge">v1.4.0-0001 · x86_64</span>
               </div>
               <label class="field">
                 <span data-i18n="upd_repo_lbl">مستودع GitHub (owner/repo)</span>
@@ -568,6 +568,8 @@
       </div>
       <form id="form-task" class="dialog-body">
         <input type="hidden" id="tsk-id">
+        <input type="hidden" id="tsk-source-id">
+        <div id="tsk-clone-banner" class="alert-box clone-banner" hidden></div>
         <div class="form-row-2">
           <label class="field"><span data-i18n="tsk_name">اسم المهمة</span><input type="text" id="tsk-name" required autofocus placeholder="ERP Full+Diff+Log"></label>
           <label class="field"><span data-i18n="tsk_server">السيرفر</span><select id="tsk-server" required></select></label>
@@ -661,6 +663,7 @@
             <label class="field" id="tsk-enc-pass-wrap" hidden>
               <span data-i18n="tsk_enc_pass">كلمة مرور التشفير (Passphrase)</span>
               <input type="password" id="tsk-enc-pass" dir="ltr" placeholder="أدخل عبارة مرور قوية">
+              <small id="tsk-enc-pass-hint" class="muted field-note" hidden></small>
             </label>
           </div>
         </div>
@@ -671,10 +674,12 @@
         </details>
 
         <div class="dialog-foot">
-          <span></span>
+          <div>
+            <button type="button" id="btn-clone-from-edit" class="btn btn-secondary" hidden data-i18n="btn_clone_as_new">نسخ كمهمة جديدة</button>
+          </div>
           <div class="btn-group">
             <button type="button" class="btn btn-subtle" command="close" commandfor="dlg-task" data-i18n="btn_cancel">إلغاء</button>
-            <button type="submit" class="btn btn-primary" data-i18n="btn_save_task">حفظ المهمة</button>
+            <button type="submit" id="btn-submit-task" class="btn btn-primary" data-i18n="btn_save_task">حفظ المهمة</button>
           </div>
         </div>
       </form>

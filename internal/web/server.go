@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"syscall"
@@ -75,6 +76,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("POST /api/tasks", s.handleCreateTask)
 	s.mux.HandleFunc("PUT /api/tasks/{id}", s.handleUpdateTask)
 	s.mux.HandleFunc("DELETE /api/tasks/{id}", s.handleDeleteTask)
+	s.mux.HandleFunc("POST /api/tasks/{id}/clone", s.handleCloneTask)
 	s.mux.HandleFunc("POST /api/tasks/{id}/run", s.handleRunTask)
 
 	s.mux.HandleFunc("GET /api/recovery/databases", s.handleRecoveryDatabases)
@@ -651,6 +653,7 @@ type taskPayload struct {
 	CompressionMode      string            `json:"compression_mode"`
 	EncryptionEnabled    bool              `json:"encryption_enabled"`
 	EncryptionPassphrase string            `json:"encryption_passphrase"`
+	SourceTaskID         string            `json:"source_task_id,omitempty"`
 	RetentionMode        string            `json:"retention_mode"`
 	RetentionChains      int               `json:"retention_chains"`
 	RetentionDaily       int               `json:"retention_daily"`
@@ -719,6 +722,10 @@ func (s *Server) payloadToTask(p taskPayload, existing *db.BackupTask) (*db.Back
 			return nil, err
 		}
 		t.EncryptionPassphraseEnc = enc
+	} else if existing == nil && t.EncryptionEnabled && strings.TrimSpace(p.SourceTaskID) != "" {
+		if src, err := s.store.GetTask(strings.TrimSpace(p.SourceTaskID)); err == nil && src != nil && src.EncryptionPassphraseEnc != "" {
+			t.EncryptionPassphraseEnc = src.EncryptionPassphraseEnc
+		}
 	}
 	if t.EncryptionEnabled && t.EncryptionPassphraseEnc == "" {
 		return nil, fmt.Errorf("encryption passphrase is required when encryption is enabled")
@@ -847,6 +854,100 @@ func (s *Server) handleDeleteTask(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+var cloneSuffixRe = regexp.MustCompile(`(?i)(?:\s*\(copy(?:\s+\d+)?\)|\s*-\s*نسخة(?:\s+\d+)?)$`)
+
+func nextCloneTaskName(baseName string, existing []db.BackupTask) string {
+	stem := strings.TrimSpace(cloneSuffixRe.ReplaceAllString(strings.TrimSpace(baseName), ""))
+	if stem == "" {
+		stem = strings.TrimSpace(baseName)
+	}
+	used := make(map[string]bool, len(existing))
+	for _, tk := range existing {
+		used[strings.ToLower(strings.TrimSpace(tk.Name))] = true
+	}
+	candidate := stem + " (Copy)"
+	if !used[strings.ToLower(candidate)] {
+		return candidate
+	}
+	for i := 2; ; i++ {
+		candidate = fmt.Sprintf("%s (Copy %d)", stem, i)
+		if !used[strings.ToLower(candidate)] {
+			return candidate
+		}
+	}
+}
+
+func (s *Server) handleCloneTask(w http.ResponseWriter, r *http.Request) {
+	src, err := s.store.GetTask(r.PathValue("id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "Task not found")
+		return
+	}
+	var req struct {
+		Name    string `json:"name"`
+		Enabled *bool  `json:"enabled"`
+	}
+	if r.Body != nil {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+			writeError(w, http.StatusBadRequest, "Invalid JSON")
+			return
+		}
+	}
+	cloneName := strings.TrimSpace(req.Name)
+	if cloneName == "" {
+		all, _ := s.store.ListTasks()
+		cloneName = nextCloneTaskName(src.Name, all)
+	}
+	enabled := src.Enabled
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	var selDBs []string
+	if len(src.SelectedDatabases) > 0 {
+		selDBs = append([]string(nil), src.SelectedDatabases...)
+	}
+	fullSched := src.FullSchedule
+	if len(src.FullSchedule.Days) > 0 {
+		fullSched.Days = append([]int(nil), src.FullSchedule.Days...)
+	}
+	p := taskPayload{
+		Name:              cloneName,
+		ServerID:          src.ServerID,
+		DatabaseSelection: src.DatabaseSelection,
+		SelectedDatabases: selDBs,
+		Enabled:           enabled,
+		FullSchedule:      fullSched,
+		DiffEnabled:       src.DiffEnabled,
+		DiffSchedule:      src.DiffSchedule,
+		LogEnabled:        src.LogEnabled,
+		LogSchedule:       src.LogSchedule,
+		Checksum:          src.Checksum,
+		VerifyOnly:        src.VerifyOnly,
+		CopyOnly:          src.CopyOnly,
+		CompressionMode:   src.CompressionMode,
+		EncryptionEnabled: src.EncryptionEnabled,
+		SourceTaskID:      src.ID,
+		RetentionMode:     src.RetentionMode,
+		RetentionChains:   src.RetentionChains,
+		RetentionDaily:    src.RetentionDaily,
+		RetentionWeekly:   src.RetentionWeekly,
+		RetentionMonthly:  src.RetentionMonthly,
+		NotifyOnFailure:   src.NotifyOnFailure,
+		NotifyOnSuccess:   src.NotifyOnSuccess,
+	}
+	cloned, err := s.payloadToTask(p, nil)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.store.CreateTask(cloned); err != nil {
+		writeError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	cloned, _ = s.store.GetTask(cloned.ID)
+	writeJSON(w, http.StatusCreated, map[string]any{"task": cloned})
 }
 
 func (s *Server) handleRunTask(w http.ResponseWriter, r *http.Request) {

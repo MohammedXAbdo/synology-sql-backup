@@ -91,11 +91,14 @@ jobs:
 
           ## أبرز المزايا | Highlights
 
+          - **نسخ المهام (Clone Task):** زر نسخ مباشر بجانب كل مهمة وكذلك من داخل نافذة تعديل المهمة لإنشاء مهمة جديدة بنفس الإعدادات مع الحفاظ على مفتاح التشفير المحفوظ.
+          - **تحديث تلقائي من GitHub:** فحص التحديثات وسحب ملف \`.spk\` وتثبيته وإعادة تشغيل الخدمة بنقرة واحدة مع التحقق من SHA-256.
+          - **خطوط Google Fonts مدمجة أوفلاين:** خط **Cairo** العربي/اللاتيني و **JetBrains Mono** للسجلات والأوامر بدون اتصال بالإنترنت.
           - **وضعا اتصال بدون Agent:** Direct Network (TDS + SMB2/3 أو UNC Share) و ESXi / vCenter API عبر VMware Tools Guest Operations.
-          - **دعم SQL Server 2016–2025:** بما يشمل ضغط **ZSTD** الأصلي في SQL 2025 و Express Gzip fallback على Synology.
+          - **دعم SQL Server 2016–2025:** بما يشمل ضغط **ZSTD** الأصلي في SQL 2025 و Express Gzip fallback على Synology، مع توافق كامل بين الإعدادات وأوامر T-SQL الفعلية.
           - **Full + Differential + Transaction Log (PITR \`STOPAT\`)** مع تتبع LSN، \`CHECKSUM\`، \`RESTORE VERIFYONLY\`، \`COPY_ONLY\`، تشفير **AES-256-GCM**، احتفاظ **GFS / Chains**، وإشعارات **SMTP / Telegram / Webhook**.
           - **بوابة استرجاع متكاملة:** استبدال القاعدة الأصلية، قاعدة جديدة مع \`WITH MOVE\` تلقائي، أو استرجاع على سيرفر آخر مع منع الاسترجاع لإصدار أقدم.
-          - **واجهة عربية (RTL) وإنجليزية (LTR)** مع دعم الوضع الليلي والنهاري.
+          - **واجهة Synology DSM 7 عربية (RTL) وإنجليزية (LTR)** مع دعم الوضع الليلي والنهاري.
           EOF
 
       - name: Publish GitHub Release
