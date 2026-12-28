@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0.0)"
+        description: "Release tag (e.g. v1.5.0)"
         required: true
-        default: "v1.0.0"
+        default: "v1.5.0"
 
 permissions:
   contents: write
@@ -63,54 +63,93 @@ jobs:
           cat > dist/RELEASE_NOTES.md <<EOF
           # Active SQL Backup ${TAG} (\`${SPK_VER}\`) — Synology DSM 7 (.spk)
 
-          تطبيق **Active SQL Backup** الأصلي لأجهزة **Synology NAS (DSM 7.0+)** للنسخ الاحتياطي والاسترجاع لقواعد بيانات **Microsoft SQL Server (2016–2025)** داخل أجهزة **Windows Server VM** على **VMware ESXi** أو الشبكة الداخلية — بدون Agent داخل الويندوز.
+          Native **Synology NAS (DSM 7.0+)** \`.spk\` application for **agentless backup and Point-in-Time Recovery (PITR)** of **Microsoft SQL Server (2016–2025)** running inside **Windows Server VMs** on **VMware ESXi** or over the LAN — with zero agents installed inside Windows.
 
           ---
 
-          ## تحميل الحزم | Download Assets
+          ## Download Assets
 
-          | الملف / File | المعمارية / Architecture | الأجهزة المتوافقة / Compatible Synology Models | الحجم / Size | SHA-256 |
+          | File | Architecture | Compatible Synology Models | Size | SHA-256 |
           | --- | --- | --- | --- | --- |
           | \`SynoSQLBackup_x86_64_${SPK_VER}.spk\` | \`x86_64\` | Intel / AMD (\`Plus\`, \`xs\`, \`RS\`, \`VirtualDSM\`) | ${X86_SIZE} | \`${X86_SHA}\` |
-          | \`SynoSQLBackup_aarch64_${SPK_VER}.spk\` | \`aarch64\` | ARM64 (\`Value\` / \`j\` / \`rtd1296\` / \`rtd1619b\` / \`armada37xx\` / \`armada38x\`) | ${ARM_SIZE} | \`${ARM_SHA}\` |
-          | \`SHA256SUMS.txt\` | Checksums | للتحقق من سلامة الملفات / Verify integrity | — | — |
+          | \`SynoSQLBackup_aarch64_${SPK_VER}.spk\` | \`aarch64\` | ARM64 (\`ARMv8\`: \`rtd1296\`, \`rtd1619\`, \`rtd1619b\`, \`armada37xx\`) | ${ARM_SIZE} | \`${ARM_SHA}\` |
+          | \`SHA256SUMS.txt\` | Checksums | Verify package integrity | — | — |
 
           ---
 
-          ## الطريقة 1 (مستوصى بها): التحديث التلقائي داخل Synology Package Center
+          ## Method 1 (Recommended): Automatic Updates in Synology Package Center
 
-          أضف الرابط المناسب لجهازك مرة واحدة من: **Package Center** ← **Settings** ← **General** (**Any publisher**) ← **Package Sources** ← **Add**:
+          Add the URL matching your NAS architecture once in **Package Center** → **Settings** → **General** (**Any publisher**) → **Package Sources** → **Add**:
+
+          - **Intel / AMD (\`x86_64\`):** \`https://mohammedxabdo.github.io/synology-sql-backup/x86_64/index.json\`
+          - **ARM64 (\`aarch64\`):** \`https://mohammedxabdo.github.io/synology-sql-backup/aarch64/index.json\`
+
+          Future releases and the native **Update** button will appear automatically inside Package Center.
+
+          ---
+
+          ## Method 2: Manual Installation (\`.spk\`)
+
+          1. Download the \`.spk\` matching your Synology CPU from the table above.
+          2. Open **Package Center** → **Settings** → **General** → select **Any publisher**.
+          3. Click **Manual Install** and upload the \`.spk\` file.
+          4. Set the management port (default: \`9850\`) and backup shared folder (default: \`SQLBackups\`).
+          5. Launch **Active SQL Backup** from DSM's Main Menu.
+
+          *(Built as a static Go binary with \`CGO_ENABLED=0\`, embedded web UI, and least-privilege non-root execution.)*
+
+          ---
+
+          ## Key Highlights
+
+          - **Official Synology Package Source + Auto-Check:** Updates appear natively in **DSM Package Center**, alongside background auto-checks and an update pill inside the web console.
+          - **Task Cloning (\`Clone Task\`):** Duplicate any backup task from the table or inside the Edit dialog, preserving schedules, options, and encrypted AES-256 passphrases.
+          - **One-Click GitHub Self-Updater:** Pulls the matching \`.spk\`, verifies SHA-256, installs, and restarts seamlessly inside the app.
+          - **Bundled Offline Google Fonts:** **Cairo** (Arabic/Latin) and **JetBrains Mono** (logs/T-SQL) served locally with zero internet dependency.
+          - **Dual Agentless Connection Modes:** Direct Network (TDS + SMB2/3 or UNC share) and ESXi / vCenter API via VMware Tools Guest Operations.
+          - **SQL Server 2016–2025 Support:** Including native **ZSTD** compression on SQL 2025, \`NO_COMPRESSION\`, Express NAS Gzip fallback, and 1:1 settings-to-T-SQL preview.
+          - **Full + Differential + Transaction Log (PITR \`STOPAT\`):** LSN chain tracking, \`CHECKSUM\`, \`RESTORE VERIFYONLY\`, \`COPY_ONLY\`, streaming **AES-256-GCM**, **GFS / Chains** retention, and **SMTP / Telegram / Webhook** alerts.
+          - **Integrated Recovery Portal:** Overwrite original database, restore to a new DB with automatic \`WITH MOVE\`, or cross-server restore with downgrade guard.
+          - **Native Synology DSM 7 Web UI:** Bilingual English (LTR) & Arabic (RTL) interface with light/dark theme support.
+
+          ---
+
+          <div dir="rtl" align="right">
+
+          ## الشرح بالعربية
+
+          تطبيق **Active SQL Backup** الأصلي لأجهزة **Synology NAS (DSM 7.0+)** للنسخ الاحتياطي والاسترجاع لقواعد بيانات **Microsoft SQL Server (2016–2025)** داخل أجهزة **Windows Server VM** على **VMware ESXi** أو الشبكة الداخلية — بدون تثبيت أي Agent داخل الويندوز.
+
+          ### الطريقة 1 (مستوصى بها): التحديث التلقائي داخل Synology Package Center
+
+          أضف الرابط المناسب لمعالج جهازك مرة واحدة من: **Package Center** ← **Settings** ← **General** (**Any publisher**) ← **Package Sources** ← **Add**:
 
           - **Intel / AMD (\`x86_64\`):** \`https://mohammedxabdo.github.io/synology-sql-backup/x86_64/index.json\`
           - **ARM64 (\`aarch64\`):** \`https://mohammedxabdo.github.io/synology-sql-backup/aarch64/index.json\`
 
           بعد الإضافة ستظهر التحديثات وزر **Update** تلقائياً داخل Package Center مباشرة.
 
-          ---
+          ### الطريقة 2: التثبيت اليدوي (\`.spk\`)
 
-          ## الطريقة 2: التثبيت اليدوي على Synology DSM 7 | Manual Install
-
-          1. نزّل ملف \`.spk\` المطابق لمعالج جهاز Synology من الأعلى.
+          1. نزّل ملف \`.spk\` المطابق لمعالج جهاز Synology من جدول الملفات أعلاه.
           2. افتح **Package Center** ← **Settings** ← **General** ← اختر **Any publisher**.
           3. اضغط **Manual Install** وارفع ملف \`.spk\`.
           4. حدد منفذ لوحة الإدارة (الافتراضي: \`9850\`) واسم المجلد المشترك (الافتراضي: \`SQLBackups\`).
           5. افتح أيقونة **Active SQL Backup** من القائمة الرئيسية لـ DSM.
 
-          *(الحزمة مبنية كملف Go ثابت \`CGO_ENABLED=0\` مع واجهة مدمجة ولا تتطلب صلاحيات \`root\`).*
-
-          ---
-
-          ## أبرز المزايا | Highlights
+          ### أبرز المزايا
 
           - **مستودع حزم Synology Package Source + فحص تلقائي:** تحديثات تظهر تلقائياً داخل **DSM Package Center**، بالإضافة إلى فحص تلقائي في الخلفية وإشعار تحديث داخل واجهة التطبيق.
-          - **نسخ المهام (Clone Task):** زر نسخ مباشر بجانب كل مهمة وكذلك من داخل نافذة تعديل المهمة لإنشاء مهمة جديدة بنفس الإعدادات مع الحفاظ على مفتاح التشفير المحفوظ.
-          - **تحديث تلقائي من GitHub:** فحص التحديثات وسحب ملف \`.spk\` وتثبيته وإعادة تشغيل الخدمة بنقرة واحدة مع التحقق من SHA-256.
-          - **خطوط Google Fonts مدمجة أوفلاين:** خط **Cairo** العربي/اللاتيني و **JetBrains Mono** للسجلات والأوامر بدون اتصال بالإنترنت.
+          - **نسخ المهام (\`Clone Task\`):** زر نسخ مباشر بجانب كل مهمة وكذلك من داخل نافذة التعديل مع الحفاظ على مفتاح التشفير المحفوظ.
+          - **تحديث تلقائي من GitHub:** سحب ملف \`.spk\` وتثبيته وإعادة تشغيل الخدمة بنقرة واحدة مع التحقق من \`SHA-256\`.
+          - **خطوط Google Fonts مدمجة أوفلاين:** خط **Cairo** العربي/اللاتيني و **JetBrains Mono** للسجلات والأوامر بدون إنترنت.
           - **وضعا اتصال بدون Agent:** Direct Network (TDS + SMB2/3 أو UNC Share) و ESXi / vCenter API عبر VMware Tools Guest Operations.
           - **دعم SQL Server 2016–2025:** بما يشمل ضغط **ZSTD** الأصلي في SQL 2025 و Express Gzip fallback على Synology، مع توافق كامل بين الإعدادات وأوامر T-SQL الفعلية.
           - **Full + Differential + Transaction Log (PITR \`STOPAT\`)** مع تتبع LSN، \`CHECKSUM\`، \`RESTORE VERIFYONLY\`، \`COPY_ONLY\`، تشفير **AES-256-GCM**، احتفاظ **GFS / Chains**، وإشعارات **SMTP / Telegram / Webhook**.
           - **بوابة استرجاع متكاملة:** استبدال القاعدة الأصلية، قاعدة جديدة مع \`WITH MOVE\` تلقائي، أو استرجاع على سيرفر آخر مع منع الاسترجاع لإصدار أقدم.
-          - **واجهة Synology DSM 7 عربية (RTL) وإنجليزية (LTR)** مع دعم الوضع الليلي والنهاري.
+          - **واجهة Synology DSM 7:** إنجليزية (LTR) وعربية (RTL) مع دعم الوضع الليلي والنهاري.
+
+          </div>
           EOF
 
       - name: Publish GitHub Release

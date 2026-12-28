@@ -1470,7 +1470,7 @@ function renderUpdateCheck(res) {
   meta.textContent = parts.join(" · ");
 
   if (res.release_notes) {
-    notes.textContent = res.release_notes;
+    notes.textContent = res.release_notes.replace(/<\/?div[^>]*>\s*/gi, "").trim();
     notes.hidden = false;
   } else {
     notes.hidden = true;

@@ -23,7 +23,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 
 LANDING_TEMPLATE = Template(
     """<!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html lang="en" dir="ltr">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -40,7 +40,6 @@ LANDING_TEMPLATE = Template(
       --brand: #0066cc;
       --brand-soft: #e8f2fc;
       --ok: #137333;
-      --ok-soft: #e6f4ea;
       --err: #b3261e;
     }
     @media (prefers-color-scheme: dark) {
@@ -53,7 +52,6 @@ LANDING_TEMPLATE = Template(
         --brand: #4ea1ff;
         --brand-soft: #13283f;
         --ok: #6dd58c;
-        --ok-soft: #12291c;
         --err: #f2b8b5;
       }
     }
@@ -201,13 +199,13 @@ LANDING_TEMPLATE = Template(
       <img src="icon-256.png" alt="Active SQL Backup icon">
       <div>
         <h1>Active SQL Backup <span class="badge">v$version</span></h1>
-        <p class="subtitle">مستودع حزم Synology DSM 7 الرسمي — تحديثات تلقائية عبر Package Center / Official DSM 7 Package Source</p>
+        <p class="subtitle">Official Synology DSM 7 Package Source — Automatic updates directly inside Package Center</p>
       </div>
     </header>
 
     <section class="card">
-      <h2>روابط مستودع الحزم (Package Source URLs)</h2>
-      <p class="meta">انسخ الرابط المناسب لمعالج جهاز Synology وأضفه في <strong>Package Center ← Settings ← Package Sources</strong> لتصلك التحديثات تلقائياً.</p>
+      <h2>Package Source URLs</h2>
+      <p class="meta">Copy the URL matching your Synology CPU architecture and add it in <strong>Package Center → Settings → Package Sources</strong> to receive updates automatically.</p>
 
       <div class="source-block">
         <div class="source-head">
@@ -217,7 +215,7 @@ LANDING_TEMPLATE = Template(
         <div class="copy-row">
           <input id="src-x86" type="url" readonly value="$x86_url" spellcheck="false">
           <span class="copy-wrap">
-            <button type="button" class="btn copy-button" data-target="src-x86">نسخ الرابط / Copy</button>
+            <button type="button" class="btn copy-button" data-target="src-x86">Copy URL</button>
             <span class="copy-tip" role="status"></span>
           </span>
         </div>
@@ -231,7 +229,7 @@ LANDING_TEMPLATE = Template(
         <div class="copy-row">
           <input id="src-arm" type="url" readonly value="$arm_url" spellcheck="false">
           <span class="copy-wrap">
-            <button type="button" class="btn copy-button" data-target="src-arm">نسخ الرابط / Copy</button>
+            <button type="button" class="btn copy-button" data-target="src-arm">Copy URL</button>
             <span class="copy-tip" role="status"></span>
           </span>
         </div>
@@ -239,20 +237,32 @@ LANDING_TEMPLATE = Template(
     </section>
 
     <section class="card">
-      <h2>خطوات التفعيل في Synology DSM 7</h2>
+      <h2>Setup in Synology DSM 7</h2>
+      <ol>
+        <li>Open <strong>Package Center</strong> → <strong>Settings</strong> → <strong>General</strong> → select <strong>Any publisher</strong>.</li>
+        <li>Open the <strong>Package Sources</strong> tab and click <strong>Add</strong>.</li>
+        <li>Enter <code>Active SQL Backup</code> as the Name, paste the URL for your NAS architecture above, and click <strong>OK</strong>.</li>
+        <li>Open the <strong>Community</strong> tab to install the app. Future releases will display the native <strong>Update</strong> button inside Package Center.</li>
+      </ol>
+      <p class="meta">Check your NAS CPU family via SSH: <code>synogetkeyvalue /etc.defaults/synoinfo.conf unique</code></p>
+      <div class="links">
+        <a class="btn btn-primary" href="$x86_link">Download SPK (x86_64)</a>
+        <a class="btn" href="$arm_link">Download SPK (aarch64)</a>
+        <a class="btn" href="$release_url">GitHub Release</a>
+        <a class="btn" href="$repo_url">Source Code</a>
+      </div>
+    </section>
+
+    <section class="card" dir="rtl" lang="ar">
+      <h2>الشرح وخطوات التفعيل بالعربية</h2>
+      <p class="meta">مستودع حزم Synology DSM 7 الرسمي لتطبيق <strong>Active SQL Backup</strong> — انسخ الرابط المناسب لمعالج جهازك من الأعلى وأضفه مرة واحدة لتصلك التحديثات تلقائياً داخل Package Center.</p>
       <ol>
         <li>افتح <strong>Package Center</strong> ← <strong>Settings</strong> ← <strong>General</strong> ← اختر <strong>Any publisher</strong>.</li>
         <li>انتقل إلى تبويب <strong>Package Sources</strong> واضغط <strong>Add</strong>.</li>
-        <li>اكتب الاسم <code>Active SQL Backup</code> والصق الرابط المناسب لمعالج جهازك من الأعلى ثم اضغط <strong>OK</strong>.</li>
+        <li>اكتب الاسم <code>Active SQL Backup</code> والصق الرابط المناسب لمعالج جهازك ثم اضغط <strong>OK</strong>.</li>
         <li>افتح تبويب <strong>Community</strong> لتثبيت التطبيق، وبعد ذلك ستظهر لك إشعارات التحديث وزر <strong>Update</strong> تلقائياً داخل Package Center.</li>
       </ol>
       <p class="meta">لمعرفة نوع معالج جهازك عبر SSH: <code>synogetkeyvalue /etc.defaults/synoinfo.conf unique</code></p>
-      <div class="links">
-        <a class="btn btn-primary" href="$x86_link">تحميل SPK (x86_64)</a>
-        <a class="btn" href="$arm_link">تحميل SPK (aarch64)</a>
-        <a class="btn" href="$release_url">صفحة الإصدار على GitHub</a>
-        <a class="btn" href="$repo_url">المستودع / Source Code</a>
-      </div>
     </section>
   </main>
   <script>
@@ -283,7 +293,7 @@ LANDING_TEMPLATE = Template(
         clearTimeout(timers.get(btn));
         btn.removeAttribute("data-copied");
         btn.removeAttribute("data-failed");
-        let msg = ok ? "تم النسخ ✓" : "تعذّر النسخ";
+        let msg = ok ? "Copied ✓" : "Copy failed";
         if (msg === lastMsg) msg += "\\u00A0";
         lastMsg = msg;
         tip.textContent = "";
@@ -366,7 +376,7 @@ def build_catalog(
 
         desc_ara = info.get("description_ara", "").strip()
         desc_en = info.get("description", "").strip()
-        desc = f"{desc_ara} — {desc_en}" if desc_ara and desc_en else (desc_en or desc_ara)
+        desc = f"{desc_en} — {desc_ara}" if desc_en and desc_ara else (desc_en or desc_ara)
 
         link = f"https://github.com/{repo}/releases/download/{release_tag}/{spk_name}"
         dl_links[arch_key] = link
