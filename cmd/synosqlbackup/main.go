@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"flag"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"synosqlbackup/internal/db"
 	"synosqlbackup/internal/notify"
 	"synosqlbackup/internal/scheduler"
+	"synosqlbackup/internal/updater"
 	"synosqlbackup/internal/web"
 )
 
@@ -24,7 +26,13 @@ func main() {
 	listenFlag := flag.String("listen", "", "HTTP listen address (default :9850)")
 	dataDirFlag := flag.String("data-dir", "", "SQLite & master key directory")
 	backupDirFlag := flag.String("backup-dir", "", "Default backup storage directory")
+	versionFlag := flag.Bool("version", false, "Print version and exit")
 	flag.Parse()
+
+	if *versionFlag {
+		fmt.Println(config.DefaultVersion)
+		os.Exit(0)
+	}
 
 	cfg, err := config.Load(*listenFlag, *dataDirFlag, *backupDirFlag)
 	if err != nil {
@@ -50,8 +58,23 @@ func main() {
 	defer cancel()
 	go sched.Start(ctx)
 
-	webSrv := web.NewServer(store, vault, manager, notifier, cfg.Version)
-	httpSrv := &http.Server{
+	var httpSrv *http.Server
+	upd := updater.NewManager(cfg.DataDir, cfg.Version, manager.HasRunningJobs, func(stagedBin string) {
+		log.Printf("restarting into updated binary %s...", stagedBin)
+		cancel()
+		if httpSrv != nil {
+			shutdownCtx, sCancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer sCancel()
+			_ = httpSrv.Shutdown(shutdownCtx)
+		}
+		_ = store.Close()
+		if err := syscall.Exec(stagedBin, os.Args, os.Environ()); err != nil {
+			log.Fatalf("exec updated binary %s: %v", stagedBin, err)
+		}
+	})
+
+	webSrv := web.NewServer(store, vault, manager, notifier, upd, cfg.Version)
+	httpSrv = &http.Server{
 		Addr:              cfg.ListenAddr,
 		Handler:           webSrv.Handler(),
 		ReadHeaderTimeout: 15 * time.Second,

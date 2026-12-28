@@ -110,7 +110,7 @@ func DetectVersion(productVersion, edition string, engineEdition int) VersionInf
 	}
 }
 
-// ResolveCompression determines whether to use SQL native compression (ZSTD or MSZIP)
+// ResolveCompression determines whether to use SQL native compression (ZSTD, MSZIP, or explicit NO_COMPRESSION)
 // and/or Synology NAS-side streaming Gzip based on user task policy and SQL edition.
 func ResolveCompression(requestedMode string, major int, edition string) (sqlAlgo string, nasGzip bool) {
 	nativeOK := SupportsNativeCompression(edition, 0)
@@ -118,13 +118,25 @@ func ResolveCompression(requestedMode string, major int, edition string) (sqlAlg
 
 	switch strings.ToLower(strings.TrimSpace(requestedMode)) {
 	case "none":
+		if nativeOK {
+			return "NO_COMPRESSION", false
+		}
 		return "", false
 	case "nas_gzip":
+		if nativeOK {
+			return "NO_COMPRESSION", true
+		}
 		return "", true
-	case "sql_native":
+	case "sql_zstd":
 		if zstdOK {
 			return "ZSTD", false
 		}
+		if nativeOK {
+			return "MSZIP", false
+		}
+		// Express fallback prevents SQL Server error 1844.
+		return "", true
+	case "sql_native":
 		if nativeOK {
 			return "MSZIP", false
 		}

@@ -15,6 +15,26 @@ func TestVersionsAndCompression(t *testing.T) {
 	if algo != "ZSTD" || gz {
 		t.Fatalf("expected ZSTD native on SQL 2025 Enterprise, got algo=%q gz=%v", algo, gz)
 	}
+	algo, gz = ResolveCompression("sql_zstd", 17, "Enterprise Edition")
+	if algo != "ZSTD" || gz {
+		t.Fatalf("expected ZSTD for sql_zstd on SQL 2025 Enterprise, got algo=%q gz=%v", algo, gz)
+	}
+	algo, gz = ResolveCompression("sql_native", 17, "Enterprise Edition")
+	if algo != "MSZIP" || gz {
+		t.Fatalf("expected MSZIP for sql_native on SQL 2025 Enterprise, got algo=%q gz=%v", algo, gz)
+	}
+	algo, gz = ResolveCompression("none", 17, "Enterprise Edition")
+	if algo != "NO_COMPRESSION" || gz {
+		t.Fatalf("expected NO_COMPRESSION for none on Enterprise, got algo=%q gz=%v", algo, gz)
+	}
+	algo, gz = ResolveCompression("nas_gzip", 17, "Enterprise Edition")
+	if algo != "NO_COMPRESSION" || !gz {
+		t.Fatalf("expected NO_COMPRESSION + gzip for nas_gzip on Enterprise, got algo=%q gz=%v", algo, gz)
+	}
+	algo, gz = ResolveCompression("none", 16, "Express Edition (64-bit)")
+	if algo != "" || gz {
+		t.Fatalf("expected empty algo (no NO_COMPRESSION) for none on Express, got algo=%q gz=%v", algo, gz)
+	}
 
 	// Express edition cannot use native WITH COMPRESSION (error 1844)
 	algo, gz = ResolveCompression("sql_native", 16, "Express Edition (64-bit)")
@@ -45,6 +65,26 @@ func TestBuildBackupAndRestoreSQL(t *testing.T) {
 	})
 	if !strings.Contains(bkp, "[ERP]]Prod]") || !strings.Contains(bkp, "N'C:\\Backups\\ERP''s.bak'") || !strings.Contains(bkp, "COMPRESSION (ALGORITHM = ZSTD)") || !strings.Contains(bkp, "COPY_ONLY") || !strings.Contains(bkp, "CHECKSUM") {
 		t.Fatalf("unexpected backup SQL: %s", bkp)
+	}
+	noComp := BuildBackupSQL(BackupCommandOptions{
+		DatabaseName: "ERP",
+		BackupType:   "FULL",
+		DiskPath:     `C:\Backups\ERP.bak`,
+		SQLAlgo:      "NO_COMPRESSION",
+	})
+	if !strings.Contains(noComp, "NO_COMPRESSION") {
+		t.Fatalf("expected NO_COMPRESSION in SQL: %s", noComp)
+	}
+
+	// SingleUser without Overwrite must not emit SET MULTI_USER
+	noOverwrite := BuildRestorePlanSQL(RestorePlanOptions{
+		TargetDB:   "ERP_New",
+		Overwrite:  false,
+		SingleUser: true,
+		Steps:      []RestoreStep{{BackupType: "FULL", DiskPath: `C:\tmp\full.bak`}},
+	})
+	if len(noOverwrite) != 1 || strings.Contains(noOverwrite[0], "MULTI_USER") {
+		t.Fatalf("expected single statement without MULTI_USER, got %v", noOverwrite)
 	}
 
 	stopAt := time.Date(2026, 12, 24, 14, 30, 15, 0, time.UTC)

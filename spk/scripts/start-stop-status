@@ -47,11 +47,51 @@ is_running() {
     kill -0 "${PID}" 2>/dev/null
 }
 
+ver_gt() {
+    awk -v a="$1" -v b="$2" '
+    function norm(s, arr) {
+        sub(/^[vV]/, "", s)
+        split(s, p, "-")
+        split(p[1], d, ".")
+        arr[1] = d[1] + 0; arr[2] = d[2] + 0; arr[3] = d[3] + 0
+        arr[4] = (p[2] != "" ? p[2] + 0 : 1)
+    }
+    BEGIN {
+        norm(a, A); norm(b, B)
+        for (i = 1; i <= 4; i++) {
+            if (A[i] > B[i]) exit 0
+            if (A[i] < B[i]) exit 1
+        }
+        exit 1
+    }'
+}
+
+select_binary() {
+    STAGED_BIN="${PKG_VAR}/data/updates/bin/synosqlbackup"
+    STAGED_VER_FILE="${PKG_VAR}/data/updates/VERSION"
+    if [ ! -x "${STAGED_BIN}" ] || [ ! -r "${STAGED_VER_FILE}" ]; then
+        return 0
+    fi
+    STAGED_VER="$(tr -d ' \t\r\n' < "${STAGED_VER_FILE}")"
+    INFO_FILE="/var/packages/${PKG}/INFO"
+    [ -r "${INFO_FILE}" ] || INFO_FILE="${PKG_DIR}/../INFO"
+    SPK_VER=""
+    if [ -r "${INFO_FILE}" ]; then
+        SPK_VER="$(sed -n 's/^version="\([^"]*\)".*/\1/p' "${INFO_FILE}" | head -n 1)"
+    fi
+    if [ -n "${STAGED_VER}" ] && [ -n "${SPK_VER}" ] && ver_gt "${STAGED_VER}" "${SPK_VER}"; then
+        BIN="${STAGED_BIN}"
+    elif [ -n "${STAGED_VER}" ] && [ -n "${SPK_VER}" ]; then
+        rm -f "${STAGED_BIN}" "${STAGED_VER_FILE}" 2>/dev/null || true
+    fi
+}
+
 start_daemon() {
     mkdir -p "${PKG_VAR}/data" "${PKG_VAR}/backups" 2>/dev/null || true
     if is_running; then
         return 0
     fi
+    select_binary
     if [ ! -x "${BIN}" ]; then
         echo "binary missing at ${BIN}" >&2
         return 1

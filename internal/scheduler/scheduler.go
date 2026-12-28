@@ -93,7 +93,11 @@ func isDue(cfg db.ScheduleConfig, lastRunISO, createdAtISO string, now time.Time
 		if !ok {
 			return false
 		}
-		if len(cfg.Days) > 0 && !slices.Contains(cfg.Days, int(now.Weekday())) {
+		if len(cfg.Days) > 0 {
+			if !slices.Contains(cfg.Days, int(now.Weekday())) {
+				return false
+			}
+		} else if now.Weekday() != time.Sunday {
 			return false
 		}
 		if now.Hour() != hr || now.Minute() != min {

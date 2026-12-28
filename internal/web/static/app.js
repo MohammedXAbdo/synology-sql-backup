@@ -16,6 +16,11 @@ const state = {
   jobTimer: null,
   elapsedTimer: null,
   activeJobId: null,
+  taskServerDBs: [],
+  updateTimer: null,
+  updateArch: "",
+  lastCheck: null,
+  stagedSPKReady: false,
 };
 
 const $ = (sel) => document.querySelector(sel);
@@ -422,7 +427,14 @@ function collectServerPayload() {
   };
 }
 
-// ---------- Tasks (Protection Policy Cards) ----------
+function dayLabel(dayIdx) {
+  const shortEn = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const shortAr = ["الأحد", "الإثنين", "الثلاثاء", "الأربعاء", "الخميس", "الجمعة", "السبت"];
+  const i = Math.max(0, Math.min(6, Number(dayIdx) || 0));
+  return state.lang === "ar" ? shortAr[i] : shortEn[i];
+}
+
+// ---------- Tasks (Protection Policy Table) ----------
 async function loadTasks() {
   const [td, sd] = await Promise.all([api("/api/tasks"), api("/api/servers")]);
   state.tasks = td.tasks || [];
@@ -439,7 +451,7 @@ async function loadTasks() {
     const opts = [
       tk.verify_only ? `<span class="badge badge-verify">VERIFYONLY</span>` : "",
       tk.checksum ? `<span class="badge badge-neutral">CHECKSUM</span>` : "",
-      tk.compression_mode !== "none" ? `<span class="badge badge-neutral">${esc(tk.compression_mode.toUpperCase())}</span>` : "",
+      tk.compression_mode !== "none" ? `<span class="badge badge-neutral">${esc(tk.compression_mode.toUpperCase())}</span>` : `<span class="badge badge-neutral">NO_COMP</span>`,
       tk.encryption_enabled ? `<span class="badge badge-warn">AES-256</span>` : "",
       tk.copy_only ? `<span class="badge badge-neutral">COPY_ONLY</span>` : "",
     ].filter(Boolean).join("");
@@ -447,10 +459,31 @@ async function loadTasks() {
       ? `GFS ${tk.retention_daily}D / ${tk.retention_weekly}W / ${tk.retention_monthly}M`
       : `Keep ${tk.retention_chains} chains`;
 
-    const fullVal = tk.full_schedule?.mode === "manual" ? "Manual" : `${tk.full_schedule?.mode || "daily"} ${tk.full_schedule?.time || ""}`;
+    const fullMode = tk.full_schedule?.mode || "daily";
+    let fullVal = "Manual";
+    if (fullMode === "daily") fullVal = `Daily ${tk.full_schedule?.time || ""}`;
+    else if (fullMode === "weekly") {
+      const wd = tk.full_schedule?.days?.length ? tk.full_schedule.days[0] : 5;
+      fullVal = `Weekly (${dayLabel(wd)}) ${tk.full_schedule?.time || ""}`;
+    }
     const diffVal = tk.diff_enabled ? `Every ${Math.round((tk.diff_schedule?.interval_minutes || 360) / 60)}h` : "Off";
     const logVal = tk.log_enabled ? `Every ${tk.log_schedule?.interval_minutes || 30}m` : "Off";
     const slot = (name, val, last, on) => `<div class="sched-line ${on ? "" : "off"}"><b>${name}</b><span>${esc(val)}</span><small class="tabular">${last ? fmtLocalTime(last) : "—"}</small></div>`;
+
+    const statusHTML = tk.manual_only
+      ? `<span class="status st-manual">${t("policy_manual")}</span>`
+      : tk.enabled
+        ? `<span class="status st-ok">${t("policy_active")}</span>`
+        : `<span class="status st-warn">${t("policy_paused")}</span>`;
+
+    const diffDisabled = tk.can_run_diff === false;
+    const diffTitle = diffDisabled
+      ? (state.lang === "ar" ? "غير متاح مع تفعيل WITH COPY_ONLY" : "Unavailable while WITH COPY_ONLY is enabled")
+      : "";
+    const logDisabled = tk.can_run_log === false;
+    const logTitle = logDisabled
+      ? (state.lang === "ar" ? "غير متاح: القواعد المستهدفة بنظام SIMPLE (يتطلب FULL)" : "Unavailable: target DB(s) use SIMPLE recovery model")
+      : "";
 
     return `
     <tr>
@@ -458,21 +491,21 @@ async function loadTasks() {
         <div class="cell-title">${esc(tk.name)}</div>
         <div class="cell-sub">${esc(tk.server_name)}</div>
       </td>
-      <td><span class="status ${tk.enabled ? "st-ok" : "st-idle"}">${tk.enabled ? t("policy_active") : t("policy_paused")}</span></td>
+      <td>${statusHTML}</td>
       <td>
         <div class="chip-row">${dbChips}</div>
         <div class="chip-row">${opts}<span class="badge badge-neutral">${esc(ret)}</span></div>
       </td>
       <td class="sched-cell">
-        ${slot("Full", fullVal, tk.last_full_run_at, true)}
-        ${slot("Diff", diffVal, tk.last_diff_run_at, tk.diff_enabled)}
-        ${slot("Log", logVal, tk.last_log_run_at, tk.log_enabled)}
+        ${slot("Full", fullVal, tk.last_full_run_at, fullMode !== "manual" && tk.enabled)}
+        ${slot("Diff", diffVal, tk.last_diff_run_at, tk.diff_enabled && tk.enabled)}
+        ${slot("Log", logVal, tk.last_log_run_at, tk.log_enabled && tk.enabled)}
       </td>
       <td>
         <div class="row-actions">
           <button type="button" class="btn btn-primary btn-sm" data-act="run" data-btype="FULL" data-id="${tk.id}">${t("run_full")}</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-act="run" data-btype="DIFF" data-id="${tk.id}">${t("run_diff")}</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-act="run" data-btype="LOG" data-id="${tk.id}">${t("run_log")}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="run" data-btype="DIFF" data-id="${tk.id}" ${diffDisabled ? "disabled" : ""} title="${esc(diffTitle)}">${t("run_diff")}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="run" data-btype="LOG" data-id="${tk.id}" ${logDisabled ? "disabled" : ""} title="${esc(logTitle)}">${t("run_log")}</button>
         </div>
         <div class="row-actions">
           <button type="button" class="btn btn-secondary btn-sm" data-act="edit-task" data-id="${tk.id}">${t("edit")}</button>
@@ -504,6 +537,7 @@ async function openTaskDialog(existing = null) {
   $("#tsk-id").value = existing ? existing.id : "";
   $("#dlg-task-title").textContent = existing ? t("dlg_task_edit_title") : t("dlg_task_title");
   $("#tsk-server").innerHTML = state.servers.map((s) => `<option value="${s.id}">${esc(s.name)} (${esc(s.sql_version_name || "SQL")})</option>`).join("");
+  $("#tsk-enabled").disabled = false;
 
   if (existing) {
     $("#tsk-name").value = existing.name || "";
@@ -513,6 +547,7 @@ async function openTaskDialog(existing = null) {
     $("#tsk-enabled").value = existing.enabled ? "1" : "0";
     $("#tsk-full-mode").value = existing.full_schedule?.mode || "daily";
     $("#tsk-full-time").value = existing.full_schedule?.time || "02:00";
+    $("#tsk-full-day").value = String(existing.full_schedule?.days?.length ? existing.full_schedule.days[0] : 5);
     $("#tsk-diff-en").checked = !!existing.diff_enabled;
     $("#tsk-diff-hrs").value = Math.max(1, Math.round((existing.diff_schedule?.interval_minutes || 360) / 60));
     $("#tsk-log-en").checked = !!existing.log_enabled;
@@ -534,6 +569,7 @@ async function openTaskDialog(existing = null) {
     $("#ret-chains-row").hidden = gfs;
     $("#ret-gfs-row").hidden = !gfs;
   } else {
+    $("#tsk-full-day").value = "5";
     $("#tsk-enc-pass-wrap").hidden = true;
     $("#ret-chains-row").hidden = false;
     $("#ret-gfs-row").hidden = true;
@@ -548,13 +584,247 @@ async function loadTaskServerDBs(preselected = null) {
   if (!srvId) return;
   const d = await api(`/api/servers/${srvId}/databases`);
   const dbs = (d.databases || []).filter((x) => !x.is_system);
+  state.taskServerDBs = dbs;
   const selSet = preselected ? new Set(preselected) : null;
   $("#tsk-db-checkboxes").innerHTML = dbs.length
     ? dbs.map((db, i) => {
       const checked = selSet ? selSet.has(db.name) : i === 0;
-      return `<label class="check-row"><input type="checkbox" class="tsk-db-cb" value="${esc(db.name)}" ${checked ? "checked" : ""}><span>${esc(db.name)} <small class="muted">(${esc(db.recovery_model)})</small></span></label>`;
+      return `<label class="check-row"><input type="checkbox" class="tsk-db-cb" value="${esc(db.name)}" data-recovery="${esc(db.recovery_model || "FULL")}" ${checked ? "checked" : ""}><span>${esc(db.name)} <small class="muted">(${esc(db.recovery_model)})</small></span></label>`;
     }).join("")
     : `<p class="muted">${t("no_data")}</p>`;
+  syncTaskFormState();
+}
+
+function getTaskTargetDBs() {
+  const selMode = document.querySelector('input[name="db_sel"]:checked')?.value || "selected";
+  if (selMode === "all_user") {
+    return state.taskServerDBs.filter((d) => String(d.state_desc || "ONLINE").toUpperCase() === "ONLINE");
+  }
+  const checkedNames = new Set($$(".tsk-db-cb:checked").map((cb) => cb.value));
+  return state.taskServerDBs.filter((d) => checkedNames.has(d.name));
+}
+
+function resolveTaskCompressionJS(mode, srv) {
+  const isExpress = /express/i.test(srv?.sql_edition || "");
+  const is2025 = Number(srv?.sql_major_version || 0) >= 17 && !isExpress;
+  switch (mode) {
+    case "none":
+      return { sqlClause: isExpress ? "" : "NO_COMPRESSION", nasGzip: false, label: isExpress ? "Uncompressed" : "NO_COMPRESSION" };
+    case "nas_gzip":
+      return { sqlClause: isExpress ? "" : "NO_COMPRESSION", nasGzip: true, label: "NAS GZIP" };
+    case "sql_zstd":
+      if (is2025) return { sqlClause: "COMPRESSION (ALGORITHM = ZSTD)", nasGzip: false, label: "ZSTD" };
+      if (!isExpress) return { sqlClause: "COMPRESSION", nasGzip: false, label: "MS_XPRESS" };
+      return { sqlClause: "", nasGzip: true, label: "NAS GZIP" };
+    case "sql_native":
+      if (!isExpress) return { sqlClause: "COMPRESSION", nasGzip: false, label: "MS_XPRESS" };
+      return { sqlClause: "", nasGzip: true, label: "NAS GZIP" };
+    case "auto_smart":
+    default:
+      if (is2025) return { sqlClause: "COMPRESSION (ALGORITHM = ZSTD)", nasGzip: false, label: "ZSTD" };
+      if (!isExpress) return { sqlClause: "COMPRESSION", nasGzip: false, label: "SQL COMPRESSION" };
+      return { sqlClause: "", nasGzip: true, label: "NAS GZIP" };
+  }
+}
+
+function syncTaskFormState() {
+  if (!$("#dlg-task")) return;
+  const selMode = document.querySelector('input[name="db_sel"]:checked')?.value || "selected";
+  const isAll = selMode === "all_user";
+  $("#tsk-db-checkboxes").hidden = isAll;
+  const allNote = $("#tsk-all-dbs-note");
+  if (isAll) {
+    const online = state.taskServerDBs.filter((d) => String(d.state_desc || "ONLINE").toUpperCase() === "ONLINE");
+    const simpleCnt = online.filter((d) => String(d.recovery_model || "").toUpperCase() === "SIMPLE").length;
+    const fullCnt = online.length - simpleCnt;
+    allNote.textContent = state.lang === "ar"
+      ? `سيتم نسخ جميع قواعد بيانات المستخدم تلقائياً (${online.length} قاعدة: ${fullCnt} FULL/BULK، ${simpleCnt} SIMPLE).`
+      : `All user databases will be backed up automatically (${online.length} DBs: ${fullCnt} FULL/BULK, ${simpleCnt} SIMPLE).`;
+    allNote.hidden = false;
+  } else {
+    allNote.hidden = true;
+  }
+
+  const targeted = getTaskTargetDBs();
+  const simpleCount = targeted.filter((d) => String(d.recovery_model || "").toUpperCase() === "SIMPLE").length;
+  const allSimple = targeted.length > 0 && simpleCount === targeted.length;
+  const someSimple = simpleCount > 0 && simpleCount < targeted.length;
+
+  // 1. Full schedule mode visibility
+  const fullMode = $("#tsk-full-mode").value;
+  $("#field-tsk-full-time").hidden = fullMode === "manual";
+  $("#field-tsk-full-day").hidden = fullMode !== "weekly";
+
+  // 2. Simple recovery model vs Transaction Log
+  const logCb = $("#tsk-log-en");
+  const logNote = $("#tsk-log-simple-note");
+  if (allSimple) {
+    logCb.checked = false;
+    logCb.disabled = true;
+    logNote.textContent = state.lang === "ar"
+      ? "غير متاح: القاعدة المختارة بنظام SIMPLE — أمر BACKUP LOG يتطلب نظام FULL في SQL Server."
+      : "Disabled: selected database uses SIMPLE recovery model — BACKUP LOG requires FULL recovery model.";
+    logNote.hidden = false;
+  } else {
+    logCb.disabled = false;
+    if (someSimple && logCb.checked) {
+      logNote.textContent = state.lang === "ar"
+        ? `سيُنفّذ BACKUP LOG لقواعد FULL ويتم تخطي قواعد SIMPLE تلقائياً (${simpleCount}).`
+        : `BACKUP LOG will run for FULL databases and skip SIMPLE databases (${simpleCount}).`;
+      logNote.hidden = false;
+    } else {
+      logNote.hidden = true;
+    }
+  }
+
+  // 3. Master schedule enable toggle & sub-inputs
+  const diffCb = $("#tsk-diff-en");
+  const hasAnySched = fullMode !== "manual" || diffCb.checked || logCb.checked;
+  const enSel = $("#tsk-enabled");
+  if (!hasAnySched) {
+    enSel.value = "0";
+    enSel.disabled = true;
+  } else if (enSel.disabled) {
+    enSel.disabled = false;
+    enSel.value = "1";
+  }
+  const schedPaused = hasAnySched && enSel.value === "0";
+  $("#tsk-diff-hrs").disabled = !diffCb.checked || schedPaused;
+  $("#tsk-log-mins").disabled = !logCb.checked || allSimple || schedPaused;
+  $("#tsk-full-time").disabled = fullMode === "manual" || schedPaused;
+  $("#tsk-full-day").disabled = fullMode !== "weekly" || schedPaused;
+
+  // 4. Compression compatibility vs selected SQL Server
+  const srv = state.servers.find((s) => s.id === $("#tsk-server").value);
+  const isExpress = /express/i.test(srv?.sql_edition || "");
+  const is2025 = Number(srv?.sql_major_version || 0) >= 17 && !isExpress;
+  const compSel = $("#tsk-compression");
+  const optZstd = compSel.querySelector('option[value="sql_zstd"]');
+  const optNative = compSel.querySelector('option[value="sql_native"]');
+  const optAuto = compSel.querySelector('option[value="auto_smart"]');
+  if (optZstd) optZstd.disabled = !is2025;
+  if (optNative) optNative.disabled = isExpress;
+  if ((compSel.value === "sql_zstd" && !is2025) || (compSel.value === "sql_native" && isExpress)) {
+    compSel.value = "auto_smart";
+  }
+  if (optAuto) {
+    const targetAlgo = is2025 ? "ZSTD" : !isExpress ? "SQL COMPRESSION" : "NAS GZIP";
+    optAuto.textContent = state.lang === "ar"
+      ? `تلقائي ذكي → ${targetAlgo}`
+      : `Auto Smart → ${targetAlgo}`;
+  }
+
+  // 5. WITH COPY_ONLY vs Differential / Log chains
+  const copyCb = $("#tsk-copyonly");
+  const copyNote = $("#tsk-copyonly-note");
+  if (diffCb.checked || logCb.checked) {
+    copyCb.checked = false;
+    copyCb.disabled = true;
+    copyNote.textContent = state.lang === "ar"
+      ? "تم تعطيل WITH COPY_ONLY تلقائياً لأن تفعيل Differential أو Transaction Log يتطلب سلسلة LSN كاملة."
+      : "WITH COPY_ONLY is disabled while Differential or Transaction Log chains are enabled.";
+    copyNote.hidden = false;
+  } else {
+    copyCb.disabled = false;
+    if (copyCb.checked) {
+      copyNote.textContent = state.lang === "ar"
+        ? "وضع COPY_ONLY يأخذ نسخة Full مستقلة لا تؤثر على سلسلة النسخ الاحتياطي الأساسية في SQL Server."
+        : "COPY_ONLY takes a standalone Full backup without affecting the existing SQL Server LSN backup chain.";
+      copyNote.hidden = false;
+    } else {
+      copyNote.hidden = true;
+    }
+  }
+
+  // 6. Encryption passphrase visibility & retention row visibility
+  const encOn = $("#tsk-enc-en").checked;
+  $("#tsk-enc-pass-wrap").hidden = !encOn;
+  const isGfs = $("#tsk-ret-mode").value === "gfs";
+  $("#ret-chains-row").hidden = isGfs;
+  $("#ret-gfs-row").hidden = !isGfs;
+
+  updateTaskCommandPreview(srv, targeted, { allSimple, hasAnySched, schedPaused });
+}
+
+function updateTaskCommandPreview(srv, targeted, flags) {
+  const pre = $("#tsk-sql-pre");
+  if (!pre) return;
+  const sampleDB = targeted.length ? targeted[0].name : (state.taskServerDBs[0]?.name || "DatabaseName");
+  const fullDBObj = targeted.find((d) => String(d.recovery_model || "").toUpperCase() !== "SIMPLE") || targeted[0];
+  const sampleLogDB = fullDBObj ? fullDBObj.name : sampleDB;
+  const staging = srv?.default_backup_path || srv?.staging_path || `C:\\SQLBackups`;
+  const cleanDir = staging.replace(/[\\/]+$/, "");
+  const qBracket = (n) => `[${String(n).replace(/\]/g, "]]")}]`;
+  const comp = resolveTaskCompressionJS($("#tsk-compression").value, srv);
+  const checksum = $("#tsk-checksum").checked;
+  const verify = $("#tsk-verify").checked;
+  const copyOnly = $("#tsk-copyonly").checked && !$("#tsk-copyonly").disabled;
+  const diffOn = $("#tsk-diff-en").checked;
+  const logOn = $("#tsk-log-en").checked && !$("#tsk-log-en").disabled;
+  const encOn = $("#tsk-enc-en").checked;
+  const fullMode = $("#tsk-full-mode").value;
+
+  const lines = [];
+  const schedSummary = !flags.hasAnySched
+    ? "Manual only (no automatic schedule)"
+    : flags.schedPaused
+      ? "Schedule PAUSED (manual run only until enabled)"
+      : [
+        fullMode === "daily" ? `FULL Daily ${$("#tsk-full-time").value}` : fullMode === "weekly" ? `FULL Weekly (${dayLabel($("#tsk-full-day").value)}) ${$("#tsk-full-time").value}` : "FULL Manual",
+        diffOn ? `DIFF every ${$("#tsk-diff-hrs").value || 6}h` : null,
+        logOn ? `LOG every ${$("#tsk-log-mins").value || 30}m` : null,
+      ].filter(Boolean).join(" | ");
+
+  const xfer = srv?.connection_mode === "esxi_guest" ? "ESXi Guest Ops (443)" : srv?.transfer_method === "unc_push" ? "UNC Share" : "Direct SMB2/3";
+  const ret = $("#tsk-ret-mode").value === "gfs"
+    ? `GFS ${$("#tsk-ret-daily").value || 7}D/${$("#tsk-ret-weekly").value || 4}W/${$("#tsk-ret-monthly").value || 3}M`
+    : `Keep ${$("#tsk-ret-chains").value || 7} full chains`;
+
+  lines.push(`-- Server: ${srv?.name || "—"} (${srv?.sql_version_name || "SQL"} / ${srv?.sql_edition || "—"})`);
+  lines.push(`-- Schedule: ${schedSummary}`);
+  lines.push(`-- Transfer: ${xfer} | Compression: ${comp.label} | NAS Encryption: ${encOn ? "AES-256-GCM" : "Off"} | Retention: ${ret}`);
+  if (targeted.length === 0) {
+    lines.push(`-- ⚠ No target database selected yet.`);
+  }
+  lines.push("");
+
+  const buildWith = (isDiff, isLog) => {
+    const parts = [];
+    if (isDiff) parts.push("DIFFERENTIAL");
+    if (copyOnly && !isDiff) parts.push("COPY_ONLY");
+    parts.push("INIT", "FORMAT");
+    if (checksum) parts.push("CHECKSUM");
+    if (comp.sqlClause) parts.push(comp.sqlClause);
+    parts.push(`NAME = N'SynoSQLBackup ${sampleDB.replace(/'/g, "''")} ${isLog ? "LOG" : isDiff ? "DIFF" : "FULL"}'`);
+    parts.push("STATS = 10");
+    return parts.join(", ");
+  };
+
+  lines.push(`-- FULL Backup`);
+  lines.push(`BACKUP DATABASE ${qBracket(sampleDB)} TO DISK = N'${cleanDir}\\synosql_FULL.bak' WITH ${buildWith(false, false)};`);
+  if (verify) {
+    lines.push(`RESTORE VERIFYONLY FROM DISK = N'${cleanDir}\\synosql_FULL.bak' WITH ${checksum ? "CHECKSUM, " : ""}STATS = 10;`);
+  }
+  if (diffOn) {
+    lines.push("");
+    lines.push(`-- DIFFERENTIAL Backup`);
+    lines.push(`BACKUP DATABASE ${qBracket(sampleDB)} TO DISK = N'${cleanDir}\\synosql_DIFF.bak' WITH ${buildWith(true, false)};`);
+    if (verify) {
+      lines.push(`RESTORE VERIFYONLY FROM DISK = N'${cleanDir}\\synosql_DIFF.bak' WITH ${checksum ? "CHECKSUM, " : ""}STATS = 10;`);
+    }
+  }
+  if (logOn) {
+    lines.push("");
+    lines.push(`-- TRANSACTION LOG Backup (FULL/BULK_LOGGED DBs only)`);
+    lines.push(`BACKUP LOG ${qBracket(sampleLogDB)} TO DISK = N'${cleanDir}\\synosql_LOG.bak' WITH ${buildWith(false, true)};`);
+    if (verify) {
+      lines.push(`RESTORE VERIFYONLY FROM DISK = N'${cleanDir}\\synosql_LOG.bak' WITH ${checksum ? "CHECKSUM, " : ""}STATS = 10;`);
+    }
+  } else if (flags.allSimple) {
+    lines.push("");
+    lines.push(`-- TRANSACTION LOG skipped (selected DB uses SIMPLE recovery model)`);
+  }
+  pre.textContent = lines.join("\n");
 }
 
 // ---------- Recovery ----------
@@ -633,6 +903,40 @@ async function loadTimeline(serverID, dbName) {
   }).join("");
 }
 
+function syncRestoreFormState() {
+  const mode = document.querySelector('input[name="rst_mode"]:checked')?.value || "new_db";
+  const tgtSrv = $("#rst-target-server");
+  const tgtDB = $("#rst-target-db");
+  const singleCb = $("#rst-single-user");
+  const tailCb = $("#rst-tail-log");
+  if (mode === "new_db") {
+    if (state.selectedRec) tgtSrv.value = state.selectedRec.server_id;
+    tgtSrv.disabled = true;
+    tgtDB.readOnly = false;
+    singleCb.checked = false;
+    singleCb.disabled = true;
+    tailCb.checked = false;
+    tailCb.disabled = true;
+  } else if (mode === "overwrite") {
+    if (state.selectedRec) {
+      tgtSrv.value = state.selectedRec.server_id;
+      tgtDB.value = state.selectedRec.database_name;
+    }
+    tgtSrv.disabled = true;
+    tgtDB.readOnly = true;
+    singleCb.disabled = false;
+    singleCb.checked = true;
+    tailCb.disabled = false;
+  } else {
+    tgtSrv.disabled = false;
+    tgtDB.readOnly = false;
+    singleCb.checked = false;
+    singleCb.disabled = true;
+    tailCb.checked = false;
+    tailCb.disabled = true;
+  }
+}
+
 async function openRestoreWizard(targetRecordID, stopAtISO) {
   if (!state.selectedRec) return;
   state.restoreContext = {
@@ -645,6 +949,7 @@ async function openRestoreWizard(targetRecordID, stopAtISO) {
   document.querySelector('input[name="rst_mode"][value="new_db"]').checked = true;
   $("#rst-target-db").value = `${state.selectedRec.database_name}_Restored`;
   $("#rst-pass").value = "";
+  syncRestoreFormState();
   await refreshRestorePlan();
   $("#dlg-restore").showModal();
 }
@@ -896,11 +1201,27 @@ async function openJobModal(jobId) {
   if (!$("#dlg-job").open) $("#dlg-job").showModal();
 }
 
-// ---------- Settings ----------
+// ---------- Settings & GitHub Update ----------
+function syncSettingsFormState() {
+  const toggleGroup = (cbSel, wrapSel) => {
+    const on = $(cbSel)?.checked;
+    const wrap = $(wrapSel);
+    if (!wrap) return;
+    wrap.classList.toggle("is-disabled", !on);
+    wrap.querySelectorAll("input, select, textarea").forEach((el) => {
+      el.disabled = !on;
+    });
+  };
+  toggleGroup("#smtp-enabled", "#smtp-fields");
+  toggleGroup("#tg-enabled", "#tg-fields");
+  toggleGroup("#wh-enabled", "#wh-fields");
+}
+
 async function loadSettings() {
   const s = await api("/api/settings");
   $("#set-backup-root").value = s.backup_root_dir || "";
   $("#set-lang").value = s.language || state.lang;
+  $("#set-github-repo").value = s.github_repo || "MohammedXAbdo/synology-sql-backup";
   $("#smtp-enabled").checked = !!s.smtp_config?.enabled;
   $("#smtp-host").value = s.smtp_config?.host || "";
   $("#smtp-port").value = s.smtp_config?.port || 587;
@@ -911,6 +1232,209 @@ async function loadSettings() {
   $("#tg-chat").value = s.telegram_config?.chat_id || "";
   $("#wh-enabled").checked = !!s.webhook_config?.enabled;
   $("#wh-url").value = s.webhook_config?.url || "";
+  syncSettingsFormState();
+  await loadUpdateStatus();
+}
+
+async function loadUpdateStatus() {
+  try {
+    const st = await api("/api/system/update/status");
+    state.updateArch = st.arch || "";
+    state.lastCheck = st.last_check || null;
+    state.stagedSPKReady = !!st.staged_spk_ready;
+    if ($("#upd-current-badge")) {
+      $("#upd-current-badge").textContent = `v${st.current_version || ""} · ${st.arch || ""}`;
+    }
+    if ($("#set-github-repo") && !$("#set-github-repo").value && st.github_repo) {
+      $("#set-github-repo").value = st.github_repo;
+    }
+    if ($("#update-dot")) {
+      $("#update-dot").hidden = !(st.last_check && st.last_check.update_available);
+    }
+    if (st.last_check) {
+      renderUpdateCheck(st.last_check);
+    }
+    if (st.apply && st.apply.state && st.apply.state !== "idle") {
+      renderApplyStatus(st.apply);
+      if (["checking", "downloading", "verifying", "restarting"].includes(st.apply.state)) {
+        startUpdatePolling(st.current_version);
+      }
+    }
+  } catch {
+    // Ignore transient status failures on initial paint
+  }
+}
+
+function renderUpdateCheck(res) {
+  const box = $("#update-result-box");
+  if (!box) return;
+  box.hidden = false;
+  const title = $("#upd-result-title");
+  const badge = $("#upd-result-badge");
+  const meta = $("#upd-result-meta");
+  const notes = $("#upd-result-notes");
+  const applyBtn = $("#btn-apply-update");
+  const dlLink = $("#link-download-spk");
+  const relLink = $("#link-release-page");
+
+  if ($("#update-dot")) $("#update-dot").hidden = !res.update_available;
+
+  if (res.update_available) {
+    box.className = "update-box available";
+    title.textContent = state.lang === "ar"
+      ? `يتوفر تحديث جديد: v${res.latest_version}`
+      : `New update available: v${res.latest_version}`;
+    badge.className = "badge badge-brand tabular";
+    badge.textContent = res.tag_name || `v${res.latest_version}`;
+    applyBtn.hidden = !res.asset_url;
+    applyBtn.disabled = false;
+  } else {
+    box.className = "update-box ok";
+    title.textContent = state.lang === "ar"
+      ? "أنت تستخدم أحدث إصدار من البرنامج"
+      : "You are running the latest version";
+    badge.className = "badge badge-ok tabular";
+    badge.textContent = `v${res.latest_version || res.current_version}`;
+    applyBtn.hidden = true;
+  }
+
+  const parts = [
+    res.published_at ? fmtDate(res.published_at) : "",
+    res.asset_name ? res.asset_name : "",
+    res.asset_size > 0 ? fmtBytes(res.asset_size) : "",
+    res.has_checksum ? "SHA-256 verified" : "",
+  ].filter(Boolean);
+  meta.textContent = parts.join(" · ");
+
+  if (res.release_notes) {
+    notes.textContent = res.release_notes;
+    notes.hidden = false;
+  } else {
+    notes.hidden = true;
+  }
+
+  dlLink.hidden = !res.staged_spk_ready;
+  if (res.release_url) {
+    relLink.href = res.release_url;
+    relLink.hidden = false;
+  } else {
+    relLink.hidden = true;
+  }
+}
+
+function renderApplyStatus(apply) {
+  const box = $("#update-result-box");
+  const wrap = $("#update-progress-wrap");
+  const bar = $("#update-progress-bar");
+  const txt = $("#update-progress-text");
+  const applyBtn = $("#btn-apply-update");
+  const dlLink = $("#link-download-spk");
+  if (!box || !wrap) return;
+  box.hidden = false;
+  wrap.hidden = false;
+  bar.value = apply.pct || 0;
+  if (apply.state === "failed") {
+    bar.className = "progress-bar progress-err progress-md";
+    box.className = "update-box err";
+    txt.textContent = apply.error || apply.message || "Update failed";
+    if (applyBtn) applyBtn.disabled = false;
+  } else if (apply.state === "restarting" || apply.state === "completed") {
+    bar.className = "progress-bar progress-ok progress-md";
+    txt.textContent = apply.message || (state.lang === "ar" ? "تم التحقق — جارٍ إعادة تشغيل الخدمة..." : "Verified — restarting service...");
+    if (applyBtn) applyBtn.disabled = true;
+    if (dlLink && apply.staged_spk_path) dlLink.hidden = false;
+  } else {
+    bar.className = "progress-bar progress-brand progress-md";
+    const bytesPart = apply.bytes_total > 0 ? ` (${fmtBytes(apply.bytes_done)} / ${fmtBytes(apply.bytes_total)})` : "";
+    txt.textContent = `${apply.message || apply.state} — ${apply.pct || 0}%${bytesPart}`;
+    if (applyBtn) applyBtn.disabled = true;
+  }
+}
+
+async function checkGitHubUpdate() {
+  const btn = $("#btn-check-update");
+  const box = $("#update-result-box");
+  if (!btn || !box) return;
+  btn.disabled = true;
+  const orig = btn.textContent;
+  btn.textContent = state.lang === "ar" ? "جارٍ البحث..." : "Checking...";
+  try {
+    const repo = $("#set-github-repo")?.value?.trim() || "MohammedXAbdo/synology-sql-backup";
+    const res = await api("/api/system/update/check", {
+      method: "POST",
+      body: JSON.stringify({ github_repo: repo }),
+    });
+    state.lastCheck = res;
+    renderUpdateCheck(res);
+    if ($("#update-progress-wrap")) $("#update-progress-wrap").hidden = true;
+  } catch (err) {
+    box.hidden = false;
+    box.className = "update-box err";
+    $("#upd-result-title").textContent = state.lang === "ar" ? "تعذّر فحص التحديثات" : "Update check failed";
+    $("#upd-result-badge").className = "badge badge-err";
+    $("#upd-result-badge").textContent = "ERROR";
+    $("#upd-result-meta").textContent = err.message;
+    $("#upd-result-notes").hidden = true;
+    $("#btn-apply-update").hidden = true;
+    $("#link-download-spk").hidden = true;
+    $("#link-release-page").hidden = true;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = orig;
+  }
+}
+
+function startUpdatePolling(oldVersion) {
+  clearInterval(state.updateTimer);
+  let waitingRestart = false;
+  state.updateTimer = setInterval(async () => {
+    try {
+      if (waitingRestart) {
+        const h = await fetch("/api/health", { cache: "no-store" });
+        if (h.ok) {
+          const data = await h.json();
+          if (data.version && data.version !== oldVersion) {
+            clearInterval(state.updateTimer);
+            showToast(state.lang === "ar" ? `تم التحديث إلى v${data.version}` : `Updated to v${data.version}`);
+            setTimeout(() => window.location.reload(), 600);
+          }
+        }
+        return;
+      }
+      const st = await api("/api/system/update/status");
+      if (st.apply) {
+        renderApplyStatus(st.apply);
+        if (st.apply.state === "restarting") {
+          waitingRestart = true;
+        } else if (st.apply.state === "failed" || st.apply.state === "completed") {
+          clearInterval(state.updateTimer);
+        }
+      }
+    } catch {
+      if (waitingRestart) {
+        // Expected briefly during syscall.Exec restart
+        return;
+      }
+    }
+  }, 1000);
+}
+
+async function applyGitHubUpdate() {
+  const repo = $("#set-github-repo")?.value?.trim() || "MohammedXAbdo/synology-sql-backup";
+  const oldVer = ($("#app-version")?.textContent || "").replace(/^v/, "");
+  const btn = $("#btn-apply-update");
+  if (btn) btn.disabled = true;
+  try {
+    const res = await api("/api/system/update/apply", {
+      method: "POST",
+      body: JSON.stringify({ github_repo: repo }),
+    });
+    if (res.apply) renderApplyStatus(res.apply);
+    startUpdatePolling(oldVer);
+  } catch (err) {
+    if (btn) btn.disabled = false;
+    showToast(err.message, true);
+  }
 }
 
 // ---------- Event Wiring ----------
@@ -1058,14 +1582,17 @@ function wireEvents() {
     } catch (err) { showToast(err.message, true); }
   });
 
-  // Task dialog
+  // Task dialog live sync & submission
   $("#btn-add-task").addEventListener("click", () => openTaskDialog(null));
   $("#tsk-server").addEventListener("change", () => loadTaskServerDBs(null));
-  $("#tsk-enc-en").addEventListener("change", () => { $("#tsk-enc-pass-wrap").hidden = !$("#tsk-enc-en").checked; });
-  $("#tsk-ret-mode").addEventListener("change", () => {
-    const gfs = $("#tsk-ret-mode").value === "gfs";
-    $("#ret-chains-row").hidden = gfs;
-    $("#ret-gfs-row").hidden = !gfs;
+  $("#form-task").addEventListener("change", (e) => {
+    if (e.target && e.target.id === "tsk-server") return;
+    syncTaskFormState();
+  });
+  $("#form-task").addEventListener("input", (e) => {
+    if (e.target && (e.target.id === "tsk-diff-hrs" || e.target.id === "tsk-log-mins" || e.target.id === "tsk-ret-chains" || e.target.id === "tsk-ret-daily" || e.target.id === "tsk-ret-weekly" || e.target.id === "tsk-ret-monthly" || e.target.id === "tsk-full-time")) {
+      syncTaskFormState();
+    }
   });
 
   $("#form-task").addEventListener("submit", async (e) => {
@@ -1073,20 +1600,33 @@ function wireEvents() {
     const editId = $("#tsk-id").value;
     const selMode = document.querySelector('input[name="db_sel"]:checked')?.value || "selected";
     const selectedDBs = $$(".tsk-db-cb:checked").map((cb) => cb.value);
+    if (selMode === "selected" && !selectedDBs.length) {
+      showToast(state.lang === "ar" ? "يرجى اختيار قاعدة بيانات واحدة على الأقل" : "Select at least one database", true);
+      return;
+    }
+    const fullMode = $("#tsk-full-mode").value;
+    const diffEn = $("#tsk-diff-en").checked;
+    const logEn = $("#tsk-log-en").checked && !$("#tsk-log-en").disabled;
+    const copyOnly = $("#tsk-copyonly").checked && !$("#tsk-copyonly").disabled;
+    const hasSched = fullMode !== "manual" || diffEn || logEn;
     const payload = {
       name: $("#tsk-name").value.trim(),
       server_id: $("#tsk-server").value,
       database_selection: selMode,
       selected_databases: selectedDBs,
-      enabled: $("#tsk-enabled").value === "1",
-      full_schedule: { mode: $("#tsk-full-mode").value, time: $("#tsk-full-time").value },
-      diff_enabled: $("#tsk-diff-en").checked,
+      enabled: hasSched && $("#tsk-enabled").value === "1",
+      full_schedule: {
+        mode: fullMode,
+        time: $("#tsk-full-time").value,
+        days: fullMode === "weekly" ? [Number($("#tsk-full-day").value)] : undefined,
+      },
+      diff_enabled: diffEn,
       diff_schedule: { mode: "interval_hours", interval_minutes: Number($("#tsk-diff-hrs").value || 6) * 60 },
-      log_enabled: $("#tsk-log-en").checked,
+      log_enabled: logEn,
       log_schedule: { mode: "interval_minutes", interval_minutes: Number($("#tsk-log-mins").value || 30) },
       checksum: $("#tsk-checksum").checked,
       verify_only: $("#tsk-verify").checked,
-      copy_only: $("#tsk-copyonly").checked,
+      copy_only: copyOnly,
       compression_mode: $("#tsk-compression").value,
       encryption_enabled: $("#tsk-enc-en").checked,
       encryption_passphrase: $("#tsk-enc-pass").value,
@@ -1120,14 +1660,7 @@ function wireEvents() {
     openRestoreWizard("", val.length === 16 ? val + ":00Z" : val + "Z");
   });
   $$('input[name="rst_mode"]').forEach((r) => r.addEventListener("change", () => {
-    const mode = document.querySelector('input[name="rst_mode"]:checked')?.value;
-    if (mode === "overwrite" && state.selectedRec) {
-      $("#rst-target-server").value = state.selectedRec.server_id;
-      $("#rst-target-db").value = state.selectedRec.database_name;
-    } else if (mode === "new_db" && state.selectedRec) {
-      $("#rst-target-server").value = state.selectedRec.server_id;
-      $("#rst-target-db").value = `${state.selectedRec.database_name}_Restored`;
-    }
+    syncRestoreFormState();
     refreshRestorePlan();
   }));
   $("#rst-target-server").addEventListener("change", refreshRestorePlan);
@@ -1148,7 +1681,7 @@ function wireEvents() {
       target_server_id: $("#rst-target-server").value,
       target_database: $("#rst-target-db").value.trim(),
       overwrite: mode === "overwrite",
-      single_user: $("#rst-single-user").checked,
+      single_user: $("#rst-single-user").checked && mode === "overwrite",
       tail_log_backup: $("#rst-tail-log").checked && mode === "overwrite",
       file_moves: fileMoves,
       passphrase: $("#rst-pass").value,
@@ -1190,7 +1723,15 @@ function wireEvents() {
     } catch (err) { showToast(err.message, true); }
   });
 
-  // Settings
+  // Settings & GitHub Update
+  ["#smtp-enabled", "#tg-enabled", "#wh-enabled"].forEach((s) => $(s)?.addEventListener("change", syncSettingsFormState));
+  $("#btn-sidebar-update")?.addEventListener("click", async () => {
+    setView("settings");
+    await checkGitHubUpdate();
+  });
+  $("#btn-check-update")?.addEventListener("click", checkGitHubUpdate);
+  $("#btn-apply-update")?.addEventListener("click", applyGitHubUpdate);
+
   $("#settings-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     try {
@@ -1200,6 +1741,7 @@ function wireEvents() {
         body: JSON.stringify({
           backup_root_dir: $("#set-backup-root").value.trim(),
           language: lang,
+          github_repo: $("#set-github-repo").value.trim(),
           smtp_config: {
             enabled: $("#smtp-enabled").checked,
             host: $("#smtp-host").value.trim(),
@@ -1294,6 +1836,7 @@ applyTheme();
 applyLang();
 wireEvents();
 loadOverview();
+loadUpdateStatus();
 setInterval(() => {
   if (document.visibilityState === "visible" && (state.view === "overview" || state.view === "activity")) {
     refreshCurrentView();

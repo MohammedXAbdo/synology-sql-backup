@@ -472,9 +472,14 @@ func (d *DirectConnector) RunBackup(ctx context.Context, req BackupRequest) (*Ba
 	}
 
 	req.progress(JobProgress{Pct: 98, Phase: "finalize", Step: "Finalizing backup catalog & SHA-256", VerifyStatus: verifyStatus, VerifyPct: 100, BytesDone: res.StoredBytes, BytesTotal: res.SourceBytes})
+	sqlComp := sqlAlgo == "ZSTD" || sqlAlgo == "MSZIP"
+	storedAlgo := ""
+	if sqlComp {
+		storedAlgo = sqlAlgo
+	}
 	return &BackupResult{
-		SQLAlgo:         sqlAlgo,
-		Compressed:      sqlAlgo != "" || nasGzip,
+		SQLAlgo:         storedAlgo,
+		Compressed:      sqlComp || nasGzip,
 		Encrypted:       req.EncryptAES,
 		Verified:        verified,
 		SourceSizeBytes: res.SourceBytes,

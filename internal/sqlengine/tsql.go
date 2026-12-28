@@ -128,6 +128,8 @@ func BuildBackupSQL(opts BackupCommandOptions) string {
 		withParts = append(withParts, "COMPRESSION (ALGORITHM = ZSTD)")
 	} else if opts.SQLAlgo == "MSZIP" {
 		withParts = append(withParts, "COMPRESSION")
+	} else if opts.SQLAlgo == "NO_COMPRESSION" {
+		withParts = append(withParts, "NO_COMPRESSION")
 	}
 	if opts.BackupName != "" {
 		withParts = append(withParts, "NAME = "+QuoteNVarchar(opts.BackupName))
@@ -280,7 +282,7 @@ func BuildRestorePlanSQL(opts RestorePlanOptions) []string {
 		))
 	}
 
-	if opts.Overwrite || opts.SingleUser {
+	if opts.Overwrite && opts.SingleUser {
 		stmts = append(stmts, fmt.Sprintf(
 			"IF DB_ID(%s) IS NOT NULL ALTER DATABASE %s SET MULTI_USER;",
 			targetLit, targetQuoted,

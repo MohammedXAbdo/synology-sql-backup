@@ -7,6 +7,8 @@
   <title>Active SQL Backup — Synology DSM</title>
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230066cc'/%3E%3Cellipse cx='16' cy='9.5' rx='8' ry='3' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Cpath d='M8 9.5v13c0 1.66 3.58 3 8 3s8-1.34 8-3v-13' fill='none' stroke='%23fff' stroke-width='2'/%3E%3Ccircle cx='22.5' cy='22.5' r='5' fill='%2310b981'/%3E%3Cpath d='M20.2 22.6l1.5 1.5 3.1-3.1' fill='none' stroke='%23fff' stroke-width='1.8' stroke-linecap='round'/%3E%3C/svg%3E">
   <meta name="description" content="Enterprise agentless backup and Point-in-Time Recovery for Microsoft SQL Server (2016–2025) on Windows Server and VMware ESXi VMs.">
+  <link rel="preload" href="fonts/cairo-arabic-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/cairo-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -85,8 +87,13 @@
       <div class="sidebar-footer">
         <div class="pkg-meta">
           <span class="pkg-chip">DSM 7 SPK</span>
-          <span id="app-version" class="tabular">v1.2.0-0001</span>
+          <span id="app-version" class="tabular">v1.3.0-0001</span>
         </div>
+        <button type="button" id="btn-sidebar-update" class="sidebar-update-btn">
+          <span id="update-dot" class="update-dot" hidden aria-hidden="true"></span>
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          <span data-i18n="sb_check_update">تحديث</span>
+        </button>
       </div>
     </aside>
 
@@ -357,30 +364,68 @@
             <article class="panel-card">
               <h2 data-i18n="set_smtp_title">إشعارات البريد الإلكتروني (SMTP)</h2>
               <label class="check-row"><input type="checkbox" id="smtp-enabled"><span data-i18n="enabled">تفعيل</span></label>
-              <div class="form-row-2">
-                <label class="field"><span>SMTP Host</span><input type="text" id="smtp-host" dir="ltr" placeholder="smtp.gmail.com"></label>
-                <label class="field"><span>Port</span><input type="number" id="smtp-port" value="587"></label>
-              </div>
-              <div class="form-row-2">
-                <label class="field"><span data-i18n="username">اسم المستخدم</span><input type="text" id="smtp-user" dir="ltr"></label>
-                <label class="field"><span data-i18n="password">كلمة المرور</span><input type="password" id="smtp-pass" dir="ltr"></label>
-              </div>
-              <div class="form-row-2">
-                <label class="field"><span>From</span><input type="email" id="smtp-from" dir="ltr"></label>
-                <label class="field"><span>To</span><input type="email" id="smtp-to" dir="ltr"></label>
+              <div id="smtp-fields" class="channel-fields">
+                <div class="form-row-2">
+                  <label class="field"><span>SMTP Host</span><input type="text" id="smtp-host" dir="ltr" placeholder="smtp.gmail.com"></label>
+                  <label class="field"><span>Port</span><input type="number" id="smtp-port" value="587"></label>
+                </div>
+                <div class="form-row-2">
+                  <label class="field"><span data-i18n="username">اسم المستخدم</span><input type="text" id="smtp-user" dir="ltr"></label>
+                  <label class="field"><span data-i18n="password">كلمة المرور</span><input type="password" id="smtp-pass" dir="ltr"></label>
+                </div>
+                <div class="form-row-2">
+                  <label class="field"><span>From</span><input type="email" id="smtp-from" dir="ltr"></label>
+                  <label class="field"><span>To</span><input type="email" id="smtp-to" dir="ltr"></label>
+                </div>
               </div>
             </article>
 
             <article class="panel-card">
               <h2 data-i18n="set_tg_title">إشعارات Telegram و Webhook</h2>
               <label class="check-row"><input type="checkbox" id="tg-enabled"><span data-i18n="set_tg_enable">تفعيل Telegram Bot</span></label>
-              <div class="form-row-2">
-                <label class="field"><span>Bot Token</span><input type="password" id="tg-token" dir="ltr"></label>
-                <label class="field"><span>Chat ID</span><input type="text" id="tg-chat" dir="ltr"></label>
+              <div id="tg-fields" class="channel-fields">
+                <div class="form-row-2">
+                  <label class="field"><span>Bot Token</span><input type="password" id="tg-token" dir="ltr"></label>
+                  <label class="field"><span>Chat ID</span><input type="text" id="tg-chat" dir="ltr"></label>
+                </div>
               </div>
               <hr class="sep">
               <label class="check-row"><input type="checkbox" id="wh-enabled"><span data-i18n="set_wh_enable">تفعيل Webhook (JSON POST)</span></label>
-              <label class="field"><span>Webhook URL</span><input type="url" id="wh-url" dir="ltr" placeholder="https://hooks.example.com/sqlbackup"></label>
+              <div id="wh-fields" class="channel-fields">
+                <label class="field"><span>Webhook URL</span><input type="url" id="wh-url" dir="ltr" placeholder="https://hooks.example.com/sqlbackup"></label>
+              </div>
+            </article>
+
+            <article class="panel-card" id="panel-update">
+              <h2 data-i18n="set_update_title">تحديث البرنامج من GitHub</h2>
+              <div class="update-header-meta">
+                <span class="muted" data-i18n="upd_current_lbl">الإصدار المثبت حالياً:</span>
+                <span class="badge badge-brand tabular" dir="ltr" id="upd-current-badge">v1.3.0-0001 · x86_64</span>
+              </div>
+              <label class="field">
+                <span data-i18n="upd_repo_lbl">مستودع GitHub (owner/repo)</span>
+                <input type="text" id="set-github-repo" dir="ltr" placeholder="MohammedXAbdo/synology-sql-backup" spellcheck="false" autocomplete="off">
+              </label>
+              <div class="btn-group">
+                <button type="button" id="btn-check-update" class="btn btn-secondary" data-i18n="btn_check_update">البحث عن تحديث في GitHub</button>
+              </div>
+              <div id="update-result-box" class="update-box" hidden>
+                <div class="update-title-row">
+                  <strong id="upd-result-title">—</strong>
+                  <span id="upd-result-badge" class="badge badge-neutral">—</span>
+                </div>
+                <div id="upd-result-meta" class="muted field-note" dir="ltr"></div>
+                <pre id="upd-result-notes" class="update-notes" dir="auto" hidden></pre>
+                <div id="update-progress-wrap" class="update-progress-wrap" hidden>
+                  <progress id="update-progress-bar" class="progress-bar progress-brand progress-md" max="100" value="0" aria-label="Update download progress"></progress>
+                  <span id="update-progress-text">—</span>
+                </div>
+                <div class="btn-group">
+                  <button type="button" id="btn-apply-update" class="btn btn-primary btn-sm" hidden data-i18n="btn_apply_update">سحب وتثبيت التحديث تلقائياً</button>
+                  <a id="link-download-spk" class="btn btn-secondary btn-sm" href="/api/system/update/spk" hidden data-i18n="btn_download_spk">تنزيل ملف .spk</a>
+                  <a id="link-release-page" class="btn btn-subtle btn-sm" href="#" target="_blank" rel="noopener noreferrer" hidden data-i18n="btn_open_release">صفحة الإصدار</a>
+                </div>
+              </div>
             </article>
 
             <div class="settings-actions">
@@ -534,6 +579,7 @@
             <label class="check-row"><input type="radio" name="db_sel" value="all_user"><span data-i18n="tsk_all_user">جميع قواعد البيانات (باستثناء System DBs)</span></label>
             <label class="check-row"><input type="radio" name="db_sel" value="selected" checked><span data-i18n="tsk_selected">تحديد قواعد معينة</span></label>
           </div>
+          <div id="tsk-all-dbs-note" class="alert-box" hidden></div>
           <div id="tsk-db-checkboxes" class="checkbox-grid"></div>
         </div>
 
@@ -548,13 +594,26 @@
                 <option value="manual">Manual / يدوي فقط</option>
               </select>
             </label>
-            <label class="field"><span data-i18n="tsk_time">الوقت</span><input type="time" id="tsk-full-time" value="02:00"></label>
-            <label class="field"><span data-i18n="tsk_enabled_lbl">تفعيل الجدولة</span><select id="tsk-enabled"><option value="1">مفعّلة</option><option value="0">متوقفة</option></select></label>
+            <label class="field" id="field-tsk-full-day" hidden>
+              <span data-i18n="tsk_day">يوم الأسبوع</span>
+              <select id="tsk-full-day">
+                <option value="0" data-i18n="day_0">الأحد (Sunday)</option>
+                <option value="1" data-i18n="day_1">الإثنين (Monday)</option>
+                <option value="2" data-i18n="day_2">الثلاثاء (Tuesday)</option>
+                <option value="3" data-i18n="day_3">الأربعاء (Wednesday)</option>
+                <option value="4" data-i18n="day_4">الخميس (Thursday)</option>
+                <option value="5" data-i18n="day_5" selected>الجمعة (Friday)</option>
+                <option value="6" data-i18n="day_6">السبت (Saturday)</option>
+              </select>
+            </label>
+            <label class="field" id="field-tsk-full-time"><span data-i18n="tsk_time">الوقت</span><input type="time" id="tsk-full-time" value="02:00"></label>
+            <label class="field"><span data-i18n="tsk_enabled_lbl">تفعيل الجدولة</span><select id="tsk-enabled"><option value="1" data-i18n="sched_on">مفعّلة</option><option value="0" data-i18n="sched_off">متوقفة</option></select></label>
           </div>
           <div class="form-row-2">
-            <label class="check-row"><input type="checkbox" id="tsk-diff-en" checked><span>Differential Backup — كل (ساعات):</span><input type="number" id="tsk-diff-hrs" value="6" min="1" max="24" class="mini-num"></label>
-            <label class="check-row"><input type="checkbox" id="tsk-log-en" checked><span>Transaction Log (PITR) — كل (دقائق):</span><input type="number" id="tsk-log-mins" value="30" min="15" max="720" class="mini-num"></label>
+            <label class="check-row"><input type="checkbox" id="tsk-diff-en" checked><span data-i18n="tsk_diff_lbl">Differential Backup — كل (ساعات):</span><input type="number" id="tsk-diff-hrs" value="6" min="1" max="24" class="mini-num"></label>
+            <label class="check-row"><input type="checkbox" id="tsk-log-en" checked><span data-i18n="tsk_log_lbl">Transaction Log (PITR) — كل (دقائق):</span><input type="number" id="tsk-log-mins" value="30" min="15" max="720" class="mini-num"></label>
           </div>
+          <p id="tsk-log-simple-note" class="field-note warn-note" hidden></p>
         </div>
 
         <div class="sub-panel">
@@ -564,9 +623,10 @@
               <span data-i18n="tsk_compression">وضع الضغط</span>
               <select id="tsk-compression">
                 <option value="auto_smart">تلقائي ذكي (SQL 2025 ZSTD / Native / Express Gzip)</option>
-                <option value="sql_native">SQL Native Compression</option>
+                <option value="sql_zstd">SQL Server 2025 ZSTD</option>
+                <option value="sql_native">SQL Native Compression (MS_XPRESS)</option>
                 <option value="nas_gzip">Synology NAS Gzip</option>
-                <option value="none">بدون ضغط</option>
+                <option value="none">بدون ضغط (NO_COMPRESSION)</option>
               </select>
             </label>
             <label class="field">
@@ -594,7 +654,7 @@
             <label class="check-row"><input type="checkbox" id="tsk-notify-fail" checked><span data-i18n="tsk_notify_fail">إشعار عند الفشل</span></label>
             <label class="check-row"><input type="checkbox" id="tsk-notify-succ"><span data-i18n="tsk_notify_succ">إشعار عند النجاح</span></label>
           </div>
-          <p class="muted field-note" data-i18n="tsk_copyonly_note">ملاحظة: عند تشغيل أول نسخة أساسية لسلسلة Differential/Log يتم تنفيذها تلقائياً بدون COPY_ONLY لتأسيس LSN صالح.</p>
+          <p id="tsk-copyonly-note" class="muted field-note" hidden></p>
 
           <div class="enc-box">
             <label class="check-row"><input type="checkbox" id="tsk-enc-en"><span data-i18n="tsk_enc_label">تشفير النسخ الاحتياطية بـ AES-256-GCM</span></label>
@@ -604,6 +664,11 @@
             </label>
           </div>
         </div>
+
+        <details class="sql-preview-box" open>
+          <summary data-i18n="tsk_cmd_preview">معاينة أوامر T-SQL وخطة التنفيذ الفعلية لهذه الإعدادات</summary>
+          <pre id="tsk-sql-pre" dir="ltr"></pre>
+        </details>
 
         <div class="dialog-foot">
           <span></span>

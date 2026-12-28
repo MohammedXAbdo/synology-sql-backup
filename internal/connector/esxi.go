@@ -629,9 +629,14 @@ func (e *ESXiConnector) RunBackup(ctx context.Context, req BackupRequest) (*Back
 	}
 
 	req.progress(JobProgress{Pct: 98, Phase: "finalize", Step: "ESXi backup stream finalized", VerifyStatus: lastVerifyStatus, VerifyPct: lastVerifyPct, BytesDone: res.StoredBytes, BytesTotal: res.SourceBytes})
+	sqlComp := sqlAlgo == "ZSTD" || sqlAlgo == "MSZIP"
+	storedAlgo := ""
+	if sqlComp {
+		storedAlgo = sqlAlgo
+	}
 	return &BackupResult{
-		SQLAlgo:         sqlAlgo,
-		Compressed:      sqlAlgo != "" || nasGzip,
+		SQLAlgo:         storedAlgo,
+		Compressed:      sqlComp || nasGzip,
 		Encrypted:       req.EncryptAES,
 		Verified:        resp.Verified,
 		SourceSizeBytes: res.SourceBytes,

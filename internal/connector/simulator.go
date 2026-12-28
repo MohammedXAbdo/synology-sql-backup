@@ -233,9 +233,14 @@ func (s *SimulatorConnector) RunBackup(ctx context.Context, req BackupRequest) (
 	}
 
 	time.Sleep(120 * time.Millisecond)
+	sqlComp := sqlAlgo == "ZSTD" || sqlAlgo == "MSZIP"
+	storedAlgo := ""
+	if sqlComp {
+		storedAlgo = sqlAlgo
+	}
 	return &BackupResult{
-		SQLAlgo:         sqlAlgo,
-		Compressed:      sqlAlgo != "" || nasGzip,
+		SQLAlgo:         storedAlgo,
+		Compressed:      sqlComp || nasGzip,
 		Encrypted:       req.EncryptAES,
 		Verified:        verified,
 		SourceSizeBytes: res.SourceBytes,

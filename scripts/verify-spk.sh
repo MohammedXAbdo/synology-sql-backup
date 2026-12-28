@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-1.2.0-0001}"
+VERSION="${VERSION:-1.3.0-0001}"
 SPK_X86="${ROOT}/dist/SynoSQLBackup_x86_64_${VERSION}.spk"
 SPK_ARM="${ROOT}/dist/SynoSQLBackup_aarch64_${VERSION}.spk"
 
@@ -85,8 +85,21 @@ grep -q '"port": "19850"' "${SYNOPKG_PKGDEST}/ui/config"
 "${TMP}/x86/scripts/start-stop-status" status
 
 sleep 1
+BIN_VER="$("${SYNOPKG_PKGDEST}/bin/synosqlbackup" --version)"
+[ "${BIN_VER}" = "${VERSION}" ] || { echo "Expected --version=${VERSION}, got ${BIN_VER}" >&2; exit 1; }
+echo "    OK --version (${BIN_VER})"
+
 curl -fsS "http://127.0.0.1:19850/api/health" | grep -q '"status":"ok"'
 echo "    OK /api/health"
+
+FONT_BYTES="$(curl -fsS -o /dev/null -w '%{http_code}:%{size_download}' "http://127.0.0.1:19850/fonts/cairo-arabic-wght-normal.woff2")"
+FONT_CODE="${FONT_BYTES%%:*}"
+FONT_SIZE="${FONT_BYTES##*:}"
+[ "${FONT_CODE}" = "200" ] && [ "${FONT_SIZE}" -gt 10000 ] || { echo "Offline font check failed: ${FONT_BYTES}" >&2; exit 1; }
+echo "    OK /fonts/cairo-arabic-wght-normal.woff2 (${FONT_SIZE} bytes)"
+
+curl -fsS "http://127.0.0.1:19850/api/system/update/status" | grep -q "\"current_version\":\"${VERSION}\""
+echo "    OK /api/system/update/status"
 
 curl -fsS -X POST "http://127.0.0.1:19850/api/demo/seed" | grep -q "WIN-SQL2025-ERP"
 echo "    OK /api/demo/seed"

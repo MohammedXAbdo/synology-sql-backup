@@ -58,6 +58,13 @@ func (m *Manager) IsTaskRunning(taskID string) (string, bool) {
 	return jid, ok
 }
 
+// HasRunningJobs reports whether any backup or restore job is currently executing.
+func (m *Manager) HasRunningJobs() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.jobCancels) > 0 || len(m.activeTasks) > 0
+}
+
 // CancelJob cancels a running backup or restore job context by job ID.
 func (m *Manager) CancelJob(jobID string) error {
 	m.mu.Lock()
@@ -181,6 +188,40 @@ func (m *Manager) TriggerTaskBackup(task *db.BackupTask, backupType string) (*db
 	}
 	if btype != "FULL" && btype != "DIFF" && btype != "LOG" {
 		return nil, fmt.Errorf("invalid backup type %q (expected FULL, DIFF, or LOG)", btype)
+	}
+	if btype == "DIFF" && task.CopyOnly {
+		return nil, errors.New("لا يمكن تشغيل Differential على مهمة مفعّل بها COPY_ONLY / Cannot run DIFF when COPY_ONLY is enabled")
+	}
+	if btype == "LOG" {
+		if allDBs, err := m.store.ListDatabases(task.ServerID); err == nil && len(allDBs) > 0 {
+			byName := make(map[string]db.DatabaseInfo, len(allDBs))
+			var matched []db.DatabaseInfo
+			for _, d := range allDBs {
+				byName[strings.ToLower(d.Name)] = d
+				if task.DatabaseSelection == "all_user" && !d.IsSystem && strings.EqualFold(d.StateDesc, "ONLINE") {
+					matched = append(matched, d)
+				}
+			}
+			if task.DatabaseSelection != "all_user" {
+				for _, name := range task.SelectedDatabases {
+					if d, ok := byName[strings.ToLower(name)]; ok {
+						matched = append(matched, d)
+					}
+				}
+			}
+			if len(matched) > 0 {
+				allSimple := true
+				for _, d := range matched {
+					if !strings.EqualFold(d.RecoveryModel, "SIMPLE") {
+						allSimple = false
+						break
+					}
+				}
+				if allSimple {
+					return nil, errors.New("لا يمكن تشغيل نسخ Transaction Log لأن القاعدة بنظام SIMPLE (يتطلب FULL Recovery Model) / Cannot run LOG backup on SIMPLE recovery model database")
+				}
+			}
+		}
 	}
 
 	m.mu.Lock()
@@ -458,7 +499,7 @@ func (m *Manager) executeTaskBackup(job *db.Job, task *db.BackupTask, srv *db.Se
 		compAlgo := "NONE"
 		if nasGzip {
 			compAlgo = "GZIP"
-		} else if res.SQLAlgo != "" {
+		} else if res.SQLAlgo != "" && res.SQLAlgo != "NO_COMPRESSION" {
 			compAlgo = res.SQLAlgo
 		}
 		logicalJSON, _ := json.Marshal(res.LogicalFiles)

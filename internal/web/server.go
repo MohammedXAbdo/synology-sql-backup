@@ -21,9 +21,10 @@ import (
 	"synosqlbackup/internal/crypto"
 	"synosqlbackup/internal/db"
 	"synosqlbackup/internal/notify"
+	"synosqlbackup/internal/updater"
 )
 
-//go:embed static/*
+//go:embed static
 var staticFS embed.FS
 
 // Server exposes the REST API and embedded bilingual Synology DSM Web UI.
@@ -32,16 +33,18 @@ type Server struct {
 	vault    *crypto.Vault
 	manager  *backup.Manager
 	notifier *notify.Dispatcher
+	updater  *updater.Manager
 	version  string
 	mux      *http.ServeMux
 }
 
-func NewServer(store *db.Store, vault *crypto.Vault, manager *backup.Manager, notifier *notify.Dispatcher, version string) *Server {
+func NewServer(store *db.Store, vault *crypto.Vault, manager *backup.Manager, notifier *notify.Dispatcher, upd *updater.Manager, version string) *Server {
 	s := &Server{
 		store:    store,
 		vault:    vault,
 		manager:  manager,
 		notifier: notifier,
+		updater:  upd,
 		version:  version,
 		mux:      http.NewServeMux(),
 	}
@@ -91,9 +94,21 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/settings", s.handlePutSettings)
 	s.mux.HandleFunc("POST /api/settings/test-notification", s.handleTestNotification)
 
+	s.mux.HandleFunc("GET /api/system/update/status", s.handleUpdateStatus)
+	s.mux.HandleFunc("POST /api/system/update/check", s.handleUpdateCheck)
+	s.mux.HandleFunc("POST /api/system/update/apply", s.handleUpdateApply)
+	s.mux.HandleFunc("GET /api/system/update/spk", s.handleUpdateDownloadSPK)
+
 	sub, _ := fs.Sub(staticFS, "static")
 	fileServer := http.FileServer(http.FS(sub))
-	s.mux.Handle("/", fileServer)
+	s.mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/fonts/") || strings.HasSuffix(r.URL.Path, ".woff2") {
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+		} else {
+			w.Header().Set("Cache-Control", "no-cache")
+		}
+		fileServer.ServeHTTP(w, r)
+	}))
 }
 
 func writeJSON(w http.ResponseWriter, status int, data any) {
@@ -660,10 +675,16 @@ func (s *Server) payloadToTask(p taskPayload, existing *db.BackupTask) (*db.Back
 		t.DatabaseSelection = "selected"
 	}
 	t.SelectedDatabases = p.SelectedDatabases
+	if t.DatabaseSelection == "selected" && len(t.SelectedDatabases) == 0 {
+		return nil, fmt.Errorf("يرجى اختيار قاعدة بيانات واحدة على الأقل / Select at least one database")
+	}
 	t.Enabled = p.Enabled
 	t.FullSchedule = p.FullSchedule
 	if t.FullSchedule.Mode == "" {
 		t.FullSchedule = db.ScheduleConfig{Mode: "daily", Time: "02:00"}
+	}
+	if strings.EqualFold(t.FullSchedule.Mode, "weekly") && len(t.FullSchedule.Days) == 0 {
+		t.FullSchedule.Days = []int{5}
 	}
 	t.DiffEnabled = p.DiffEnabled
 	t.DiffSchedule = p.DiffSchedule
@@ -675,9 +696,18 @@ func (s *Server) payloadToTask(p taskPayload, existing *db.BackupTask) (*db.Back
 	if t.LogEnabled && t.LogSchedule.Mode == "" {
 		t.LogSchedule = db.ScheduleConfig{Mode: "interval_minutes", IntervalMinutes: 30}
 	}
+	if allSimple, _ := s.inspectTaskRecoveryModels(t); allSimple {
+		t.LogEnabled = false
+	}
 	t.Checksum = p.Checksum
 	t.VerifyOnly = p.VerifyOnly
 	t.CopyOnly = p.CopyOnly
+	if t.DiffEnabled || t.LogEnabled {
+		t.CopyOnly = false
+	}
+	if strings.EqualFold(t.FullSchedule.Mode, "manual") && !t.DiffEnabled && !t.LogEnabled {
+		t.Enabled = false
+	}
 	t.CompressionMode = p.CompressionMode
 	if t.CompressionMode == "" {
 		t.CompressionMode = "auto_smart"
@@ -709,16 +739,63 @@ func (s *Server) payloadToTask(p taskPayload, existing *db.BackupTask) (*db.Back
 	return t, nil
 }
 
+func (s *Server) inspectTaskRecoveryModels(t *db.BackupTask) (allSimple bool, simpleDBs []string) {
+	dbs, err := s.store.ListDatabases(t.ServerID)
+	if err != nil || len(dbs) == 0 {
+		return false, nil
+	}
+	byName := make(map[string]db.DatabaseInfo, len(dbs))
+	var matched []db.DatabaseInfo
+	for _, d := range dbs {
+		byName[strings.ToLower(d.Name)] = d
+		if t.DatabaseSelection == "all_user" && !d.IsSystem && strings.EqualFold(d.StateDesc, "ONLINE") {
+			matched = append(matched, d)
+		}
+	}
+	if t.DatabaseSelection != "all_user" {
+		for _, name := range t.SelectedDatabases {
+			if d, ok := byName[strings.ToLower(name)]; ok {
+				matched = append(matched, d)
+			}
+		}
+	}
+	if len(matched) == 0 {
+		return false, nil
+	}
+	for _, d := range matched {
+		if strings.EqualFold(d.RecoveryModel, "SIMPLE") {
+			simpleDBs = append(simpleDBs, d.Name)
+		}
+	}
+	return len(simpleDBs) == len(matched), simpleDBs
+}
+
 func (s *Server) handleListTasks(w http.ResponseWriter, r *http.Request) {
 	list, err := s.store.ListTasks()
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	if list == nil {
-		list = []db.BackupTask{}
+	type taskView struct {
+		db.BackupTask
+		CanRunLog  bool     `json:"can_run_log"`
+		CanRunDiff bool     `json:"can_run_diff"`
+		ManualOnly bool     `json:"manual_only"`
+		SimpleDBs  []string `json:"simple_dbs,omitempty"`
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"tasks": list})
+	out := make([]taskView, 0, len(list))
+	for i := range list {
+		tk := list[i]
+		allSimple, simpleDBs := s.inspectTaskRecoveryModels(&tk)
+		out = append(out, taskView{
+			BackupTask: tk,
+			CanRunLog:  !allSimple,
+			CanRunDiff: !tk.CopyOnly,
+			ManualOnly: strings.EqualFold(tk.FullSchedule.Mode, "manual") && !tk.DiffEnabled && !tk.LogEnabled,
+			SimpleDBs:  simpleDBs,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tasks": out})
 }
 
 func (s *Server) handleCreateTask(w http.ResponseWriter, r *http.Request) {
@@ -1027,9 +1104,15 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 	var whCfg notify.WebhookConfig
 	_, _ = s.store.GetSetting("webhook_config", &whCfg)
 
+	ghRepo := updater.DefaultRepo
+	if ok, _ := s.store.GetSetting("github_repo", &ghRepo); !ok || strings.TrimSpace(ghRepo) == "" {
+		ghRepo = updater.DefaultRepo
+	}
+
 	writeJSON(w, http.StatusOK, map[string]any{
 		"backup_root_dir": s.manager.EffectiveBackupRoot(),
 		"language":        lang,
+		"github_repo":     ghRepo,
 		"smtp_config":     smtpCfg,
 		"telegram_config": tgCfg,
 		"webhook_config":  whCfg,
@@ -1038,11 +1121,12 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		BackupRootDir  string                `json:"backup_root_dir"`
-		Language       string                `json:"language"`
-		SMTPConfig     *notify.SMTPConfig    `json:"smtp_config"`
+		BackupRootDir  string                 `json:"backup_root_dir"`
+		Language       string                 `json:"language"`
+		GitHubRepo     string                 `json:"github_repo"`
+		SMTPConfig     *notify.SMTPConfig     `json:"smtp_config"`
 		TelegramConfig *notify.TelegramConfig `json:"telegram_config"`
-		WebhookConfig  *notify.WebhookConfig `json:"webhook_config"`
+		WebhookConfig  *notify.WebhookConfig  `json:"webhook_config"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "Invalid JSON")
@@ -1057,6 +1141,14 @@ func (s *Server) handlePutSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if req.Language == "ar" || req.Language == "en" {
 		_ = s.store.SetSetting("language", req.Language)
+	}
+	if strings.TrimSpace(req.GitHubRepo) != "" {
+		cleanRepo, err := updater.ValidateRepo(req.GitHubRepo)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		_ = s.store.SetSetting("github_repo", cleanRepo)
 	}
 	if req.SMTPConfig != nil {
 		var prev notify.SMTPConfig
@@ -1104,3 +1196,109 @@ func (s *Server) handleTestNotification(w http.ResponseWriter, r *http.Request) 
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
+
+// ---------- GitHub Self-Update ----------
+
+func (s *Server) effectiveGitHubRepo() string {
+	var repo string
+	if ok, _ := s.store.GetSetting("github_repo", &repo); ok && strings.TrimSpace(repo) != "" {
+		if clean, err := updater.ValidateRepo(repo); err == nil {
+			return clean
+		}
+	}
+	return updater.DefaultRepo
+}
+
+func (s *Server) handleUpdateStatus(w http.ResponseWriter, r *http.Request) {
+	resp := map[string]any{
+		"current_version": s.version,
+		"arch":            updater.CurrentArchKey(),
+		"github_repo":     s.effectiveGitHubRepo(),
+	}
+	if s.updater != nil {
+		resp["last_check"] = s.updater.LastCheck()
+		resp["apply"] = s.updater.Status()
+		resp["staged_spk_ready"] = s.updater.LatestSPKPath() != ""
+	}
+	writeJSON(w, http.StatusOK, resp)
+}
+
+func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
+	if s.updater == nil {
+		writeError(w, http.StatusServiceUnavailable, "Updater is not configured")
+		return
+	}
+	var req struct {
+		GitHubRepo string `json:"github_repo"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	repo := s.effectiveGitHubRepo()
+	if strings.TrimSpace(req.GitHubRepo) != "" {
+		clean, err := updater.ValidateRepo(req.GitHubRepo)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		repo = clean
+		_ = s.store.SetSetting("github_repo", clean)
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	res, err := s.updater.CheckLatest(ctx, repo)
+	if err != nil {
+		writeError(w, http.StatusBadGateway, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleUpdateApply(w http.ResponseWriter, r *http.Request) {
+	if s.updater == nil {
+		writeError(w, http.StatusServiceUnavailable, "Updater is not configured")
+		return
+	}
+	var req struct {
+		GitHubRepo string `json:"github_repo"`
+	}
+	_ = json.NewDecoder(r.Body).Decode(&req)
+	repo := s.effectiveGitHubRepo()
+	if strings.TrimSpace(req.GitHubRepo) != "" {
+		clean, err := updater.ValidateRepo(req.GitHubRepo)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		repo = clean
+		_ = s.store.SetSetting("github_repo", clean)
+	}
+	if err := s.updater.StartApply(repo); err != nil {
+		writeError(w, http.StatusConflict, err.Error())
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"apply": s.updater.Status()})
+}
+
+func (s *Server) handleUpdateDownloadSPK(w http.ResponseWriter, r *http.Request) {
+	if s.updater == nil {
+		writeError(w, http.StatusServiceUnavailable, "Updater is not configured")
+		return
+	}
+	spkPath := s.updater.LatestSPKPath()
+	if spkPath == "" {
+		writeError(w, http.StatusNotFound, "No downloaded SPK package available yet")
+		return
+	}
+	f, err := os.Open(spkPath)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "Downloaded SPK file missing on disk")
+		return
+	}
+	defer f.Close()
+	if fi, err := f.Stat(); err == nil {
+		w.Header().Set("Content-Length", strconv.FormatInt(fi.Size(), 10))
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filepath.Base(spkPath)))
+	_, _ = io.Copy(w, f)
+}
+

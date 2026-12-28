@@ -43,3 +43,30 @@ func TestIsDuePreventsImmediateRunaway(t *testing.T) {
 		t.Fatal("daily schedule must not re-fire 30s later")
 	}
 }
+
+func TestIsDueWeekly(t *testing.T) {
+	created := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	createdISO := created.Format(time.RFC3339)
+
+	// 2026-12-27 is Sunday (0), 2026-12-28 is Monday (1), 2026-12-25 is Friday (5)
+	sun0200 := time.Date(2026, 12, 27, 2, 0, 0, 0, time.UTC)
+	mon0200 := time.Date(2026, 12, 28, 2, 0, 0, 0, time.UTC)
+	fri0200 := time.Date(2026, 12, 25, 2, 0, 0, 0, time.UTC)
+
+	emptyDaysCfg := db.ScheduleConfig{Mode: "weekly", Time: "02:00"}
+	if !isDue(emptyDaysCfg, "", createdISO, sun0200) {
+		t.Fatal("weekly schedule with empty Days should default to Sunday")
+	}
+	if isDue(emptyDaysCfg, "", createdISO, mon0200) {
+		t.Fatal("weekly schedule with empty Days must not fire on Monday")
+	}
+
+	friCfg := db.ScheduleConfig{Mode: "weekly", Time: "02:00", Days: []int{5}}
+	if !isDue(friCfg, "", createdISO, fri0200) {
+		t.Fatal("weekly schedule with Days=[5] should fire on Friday")
+	}
+	if isDue(friCfg, "", createdISO, sun0200) {
+		t.Fatal("weekly schedule with Days=[5] must not fire on Sunday")
+	}
+}
+
